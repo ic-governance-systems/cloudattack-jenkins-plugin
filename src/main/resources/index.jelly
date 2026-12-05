@@ -1,0 +1,6 @@
+﻿<?jelly escape-by-default='true'?>
+<div>
+    CloudAttack Security provides local-first cloud identity
+    and permission-change security analysis for Jenkins.
+    The CloudAttack Community engine is distributed separately.
+</div>
