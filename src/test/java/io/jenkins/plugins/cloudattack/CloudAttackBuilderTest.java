@@ -50,6 +50,7 @@ class CloudAttackBuilderTest {
         assertEquals("approved-v1", configured.getInstallationName());
         assertEquals("TERRAFORM_PLAN_JSON", configured.getInputType());
         assertEquals("plans/current.json", configured.getInputPath());
+        assertEquals(null, configured.getPolicyInstallationName(), "saved pre-policy jobs retain built-in defaults");
     }
 
     @Test

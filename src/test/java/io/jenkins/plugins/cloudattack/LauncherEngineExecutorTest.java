@@ -37,7 +37,9 @@ class LauncherEngineExecutorTest {
         FreeStyleBuild iam = runBuild(j, agent, TestInputType.IAM_JSON, "iam.json", iamFixture, Result.SUCCESS);
         assertEquals(Result.SUCCESS, iam.getResult());
         j.assertLogContains("execution=completed engineVersion=1.1.0 analysis=complete findings=1", iam);
-        j.assertLogContains("policyMode=report-only gateDecision=passed exitCode=0", iam);
+        j.assertLogContains(
+                "policyMode=report-only minimumSeverity=HIGH incompletePolicy=block gateDecision=passed exitCode=0",
+                iam);
         assertFalse(iam.getLog().contains("FIXTURE_RAW_"));
 
         Fixture planFixture =
@@ -45,21 +47,109 @@ class LauncherEngineExecutorTest {
         FreeStyleBuild zeroFindings =
                 runBuild(j, agent, TestInputType.TERRAFORM_PLAN_JSON, "plan.json", planFixture, Result.SUCCESS);
         assertEquals(Result.SUCCESS, zeroFindings.getResult());
-        j.assertLogContains("analysis=complete findings=0 policyMode=report-only", zeroFindings);
+        j.assertLogContains(
+                "analysis=complete findings=0 policy=Built-in defaults policyMode=report-only minimumSeverity=HIGH",
+                zeroFindings);
     }
 
     @Test
     void exitOneWithBlockedGateIsNotReportedAsSuccessfulExecution(JenkinsRule j) throws Exception {
         DumbSlave agent = createAgent(j);
         Fixture fixture = installFixture(j, agent, "1.1.0", "valid", 1, "complete", "all", "blocked", 1, 120);
+        configurePolicy(j, agent, "all-policy", "all", "HIGH", "block", null, null, null, null);
 
-        FreeStyleBuild build = runBuild(j, agent, TestInputType.IAM_JSON, "iam.json", fixture, Result.FAILURE);
+        FreeStyleBuild build =
+                runBuild(j, agent, TestInputType.IAM_JSON, "iam.json", fixture, Result.FAILURE, "all-policy");
 
         assertEquals(Result.FAILURE, build.getResult());
         j.assertLogContains(
-                "execution=completed analysis=complete findings=1 policyMode=all gateDecision=blocked exitCode=1",
+                "execution=completed analysis=complete findings=1 policy=all-policy policyMode=all minimumSeverity=HIGH gateDecision=blocked exitCode=1",
                 build);
         assertFalse(build.getLog().contains("execution=completed engineVersion="));
+    }
+
+    @Test
+    void administratorPolicyOverridesWorkspaceConfigAndCanReportIncompleteAnalysis(JenkinsRule j) throws Exception {
+        DumbSlave agent = createAgent(j);
+        Fixture fixture = installFixture(
+                j, agent, "1.1.0", "valid", 0, "incomplete", "all", "passed", 1, 120, "CRITICAL", "report");
+        configurePolicy(j, agent, "report-incomplete", "all", "CRITICAL", "report", null, null, null, null);
+        FreeStyleProject job = createJob(j, agent, TestInputType.IAM_JSON, "iam.json", fixture, "report-incomplete");
+        FilePath workspace = agent.getWorkspaceFor(job);
+        workspace.child(".cloudattack.yml").write("version: 1\nmode: all\nminimum_severity: low\n", "UTF-8");
+
+        FreeStyleBuild build = j.buildAndAssertStatus(Result.SUCCESS, job);
+
+        assertEquals(Result.SUCCESS, build.getResult());
+        j.assertLogContains(
+                "policy=report-incomplete policyMode=all minimumSeverity=CRITICAL incompletePolicy=report", build);
+        j.assertLogContains("analysis=incomplete findings=1", build);
+        j.assertLogContains("selected administrator policy allows reporting it", build);
+    }
+
+    @Test
+    void policySourcesAreAgentCheckedAndPinnedBySha256(JenkinsRule j) throws Exception {
+        DumbSlave agent = createAgent(j);
+        Fixture fixture = installFixture(j, agent, "1.1.0", "valid", 0, "complete", "report-only", "passed", 0, 120);
+        FilePath directory = agent.getRootPath().child("cloudattack-policy-pinned-policy");
+        directory.mkdirs();
+        FilePath baseline = directory.child("baseline.json");
+        baseline.write("{\"version\":1,\"entries\":[]}", "UTF-8");
+        String baselineSha = sha256(baseline);
+        assertEquals(
+                baselineSha,
+                AgentFiles.inspectPolicyFile(agent.getRootPath(), directory.getRemote(), "baseline.json", baselineSha)
+                        .sha256());
+
+        configurePolicy(
+                j, agent, "pinned-policy", "report-only", "HIGH", "block", "baseline.json", baselineSha, null, null);
+        FreeStyleBuild accepted =
+                runBuild(j, agent, TestInputType.IAM_JSON, "iam.json", fixture, Result.SUCCESS, "pinned-policy");
+        assertEquals(Result.SUCCESS, accepted.getResult());
+
+        configurePolicy(
+                j, agent, "pinned-policy", "report-only", "HIGH", "block", "baseline.json", "0".repeat(64), null, null);
+        FreeStyleBuild rejected =
+                runBuild(j, agent, TestInputType.IAM_JSON, "iam.json", fixture, Result.FAILURE, "pinned-policy");
+        assertEquals(Result.FAILURE, rejected.getResult());
+        j.assertLogContains("execution=error exitCode=-1", rejected);
+    }
+
+    @Test
+    void scannerPolicyValidationErrorForExpiredExceptionFailsClosed(JenkinsRule j) throws Exception {
+        // The synthetic CLI validates argument delivery, then models the engine's exit-2 policy rejection contract.
+        DumbSlave agent = createAgent(j);
+        Fixture fixture = installFixture(j, agent, "1.1.0", "error", 2, "complete", "report-only", "passed", 0, 120);
+        FilePath directory = agent.getRootPath().child("cloudattack-policy-expired-exception");
+        directory.mkdirs();
+        FilePath exceptions = directory.child("exceptions.json");
+        exceptions.write(
+                "{\"version\":1,\"exceptions\":[{\"reason\":\"expired test exception\",\"expires_at\":\"2000-01-01T00:00:00Z\"}]}\n",
+                "UTF-8");
+        String exceptionsSha = sha256(exceptions);
+        assertEquals(
+                exceptionsSha,
+                AgentFiles.inspectPolicyFile(
+                                agent.getRootPath(), directory.getRemote(), "exceptions.json", exceptionsSha)
+                        .sha256());
+        configurePolicy(
+                j,
+                agent,
+                "expired-exception",
+                "report-only",
+                "HIGH",
+                "block",
+                null,
+                null,
+                "exceptions.json",
+                exceptionsSha);
+
+        FreeStyleBuild build =
+                runBuild(j, agent, TestInputType.IAM_JSON, "iam.json", fixture, Result.FAILURE, "expired-exception");
+
+        assertEquals(Result.FAILURE, build.getResult());
+        j.assertLogContains("execution=error exitCode=2", build);
+        assertFalse(build.getLog().contains("execution=completed"));
     }
 
     @Test
@@ -122,7 +212,7 @@ class LauncherEngineExecutorTest {
     void incompleteAnalysisAndExcessiveReportFailClosed(JenkinsRule j) throws Exception {
         DumbSlave agent = createAgent(j);
         Fixture incompleteFixture =
-                installFixture(j, agent, "1.1.0", "valid", 1, "incomplete", "all", "blocked", 1, 120);
+                installFixture(j, agent, "1.1.0", "valid", 1, "incomplete", "report-only", "blocked", 1, 120);
         FreeStyleBuild incomplete =
                 runBuild(j, agent, TestInputType.IAM_JSON, "iam.json", incompleteFixture, Result.FAILURE);
         assertEquals(Result.FAILURE, incomplete.getResult());
@@ -200,15 +290,40 @@ class LauncherEngineExecutorTest {
             Fixture fixture,
             Result expectedStatus)
             throws Exception {
-        return j.buildAndAssertStatus(expectedStatus, createJob(j, agent, inputType, inputPath, fixture));
+        return runBuild(j, agent, inputType, inputPath, fixture, expectedStatus, null);
+    }
+
+    private static FreeStyleBuild runBuild(
+            JenkinsRule j,
+            DumbSlave agent,
+            TestInputType inputType,
+            String inputPath,
+            Fixture fixture,
+            Result expectedStatus,
+            String policyName)
+            throws Exception {
+        return j.buildAndAssertStatus(expectedStatus, createJob(j, agent, inputType, inputPath, fixture, policyName));
     }
 
     private static FreeStyleProject createJob(
             JenkinsRule j, DumbSlave agent, TestInputType inputType, String inputPath, Fixture fixture)
             throws Exception {
+        return createJob(j, agent, inputType, inputPath, fixture, null);
+    }
+
+    private static FreeStyleProject createJob(
+            JenkinsRule j,
+            DumbSlave agent,
+            TestInputType inputType,
+            String inputPath,
+            Fixture fixture,
+            String policyName)
+            throws Exception {
         FreeStyleProject job = j.createFreeStyleProject();
         job.setAssignedNode(agent);
-        job.getBuildersList().add(new CloudAttackBuilder("approved-v1", inputType.name(), inputPath));
+        CloudAttackBuilder builder = new CloudAttackBuilder("approved-v1", inputType.name(), inputPath);
+        builder.setPolicyInstallationName(policyName);
+        job.getBuildersList().add(builder);
         FilePath workspace = agent.getWorkspaceFor(job);
         workspace.mkdirs();
         workspace.child(inputPath).write("{}", "UTF-8");
@@ -250,10 +365,40 @@ class LauncherEngineExecutorTest {
             int findings,
             int timeoutSeconds)
             throws Exception {
+        return installFixture(
+                j,
+                agent,
+                version,
+                mode,
+                exitCode,
+                analysis,
+                gateMode,
+                decision,
+                findings,
+                timeoutSeconds,
+                "HIGH",
+                "block");
+    }
+
+    private static Fixture installFixture(
+            JenkinsRule j,
+            DumbSlave agent,
+            String version,
+            String mode,
+            int exitCode,
+            String analysis,
+            String gateMode,
+            String decision,
+            int findings,
+            int timeoutSeconds,
+            String minimumSeverity,
+            String incompletePolicy)
+            throws Exception {
         FilePath executable;
         String sha;
         if (agent.toComputer().isUnix()) {
-            String script = fixtureScript(version, mode, exitCode, analysis, gateMode, decision, findings);
+            String script = fixtureScript(
+                    version, mode, exitCode, analysis, gateMode, decision, findings, minimumSeverity, incompletePolicy);
             executable = agent.getRootPath().child("cloudattack-fixture-" + System.nanoTime() + ".sh");
             executable.write(script, "UTF-8");
             executable.chmod(0700);
@@ -264,7 +409,46 @@ class LauncherEngineExecutorTest {
             sha = sha256(executable);
         }
         configureInstallation(j, "approved-v1", executable.getRemote(), "1.1.0", sha, timeoutSeconds);
-        return new Fixture(executable, version, mode, exitCode, analysis, gateMode, decision, findings);
+        return new Fixture(
+                executable,
+                version,
+                mode,
+                exitCode,
+                analysis,
+                gateMode,
+                decision,
+                findings,
+                minimumSeverity,
+                incompletePolicy);
+    }
+
+    private static void configurePolicy(
+            JenkinsRule j,
+            DumbSlave agent,
+            String name,
+            String mode,
+            String minimumSeverity,
+            String incompleteAnalysis,
+            String baselineFile,
+            String baselineSha256,
+            String exceptionsFile,
+            String exceptionsSha256)
+            throws Exception {
+        FilePath directory = agent.getRootPath().child("cloudattack-policy-" + name);
+        directory.mkdirs();
+        CloudAttackPolicyInstallation policy = new CloudAttackPolicyInstallation(
+                name,
+                directory.getRemote(),
+                mode,
+                minimumSeverity,
+                incompleteAnalysis,
+                baselineFile,
+                baselineSha256,
+                exceptionsFile,
+                exceptionsSha256);
+        Jenkins.get()
+                .getDescriptorByType(CloudAttackPolicyInstallation.DescriptorImpl.class)
+                .setInstallations(policy);
     }
 
     private static FilePath createWindowsFixtureExecutable(DumbSlave agent) throws IOException, InterruptedException {
@@ -310,8 +494,11 @@ class LauncherEngineExecutorTest {
             String analysis,
             String gateMode,
             String decision,
-            int findings) {
-        String findingsJson = findings == 0 ? "[]" : "[{\"id\":\"synthetic-fixture\"}]";
+            int findings,
+            String minimumSeverity,
+            String incompletePolicy) {
+        String findingsJson =
+                findings == 0 ? "[]" : "[{\"id\":\"synthetic-fixture\",\"resource\":\"FIXTURE_RAW_REPORT\"}]";
         String scanAction = switch (mode) {
             case "error" -> "exit 2";
             case "unexpected" -> "exit 7";
@@ -331,7 +518,8 @@ class LauncherEngineExecutorTest {
                         + "\"scan\":{\"source_type\":\"@SOURCE@\"},\"summary\":{\"total\":" + findings
                         + "},\"findings\":" + findingsJson
                         + ",\"analysis\":{\"status\":\"" + analysis + "\"},\"gate\":{\"mode\":\"" + gateMode
-                        + "\",\"decision\":\"" + decision
+                        + "\",\"minimum_severity\":\"" + minimumSeverity.toUpperCase(java.util.Locale.ROOT)
+                        + "\",\"incomplete_analysis\":\"" + incompletePolicy + "\",\"decision\":\"" + decision
                         + "\"},\"compatibility\":{\"engine_version\":\"1.1.0\",\"report_schema\":\"1.2\"},\"privacy\":{\"sensitive_values_redacted\":true}}";
         return """
                 #!/bin/sh
@@ -343,17 +531,28 @@ class LauncherEngineExecutorTest {
                 [ "${1:-}" = "scan" ] || exit 8
                 shift
                 source=""
+                config=""
+                policy_mode=""
+                minimum_severity=""
+                incomplete_policy=""
                 while [ "$#" -gt 0 ]; do
                   case "$1" in
                     --input) source="aws-iam-json"; input="$2"; shift 2 ;;
                     --terraform-plan) source="terraform-plan"; input="$2"; shift 2 ;;
                     --format) [ "$2" = "json" ]; shift 2 ;;
-                    --incomplete-analysis) [ "$2" = "block" ]; shift 2 ;;
+                    --config) config="$2"; [ -f "$config" ]; [ "$(cat "$config")" = "version: 1" ]; shift 2 ;;
+                    --mode) policy_mode="$2"; shift 2 ;;
+                    --minimum-severity) minimum_severity="$2"; shift 2 ;;
+                    --incomplete-analysis) incomplete_policy="$2"; shift 2 ;;
+                    --baseline|--exceptions) [ -f "$2" ]; shift 2 ;;
                     --redact-sensitive=true) shift ;;
                     *) exit 9 ;;
                   esac
                 done
-                [ -n "$source" ] && [ -f "$input" ] || exit 10
+                [ -n "$source" ] && [ -f "$input" ] && [ -n "$config" ] || exit 10
+                [ "$policy_mode" = '@POLICY_MODE@' ] || exit 11
+                [ "$minimum_severity" = '@MINIMUM_SEVERITY@' ] || exit 12
+                [ "$incomplete_policy" = '@INCOMPLETE_POLICY@' ] || exit 13
                 @SCAN_ACTION@
                 printf '%s\\n' 'FIXTURE_RAW_STDERR_SHOULD_NOT_APPEAR' >&2
                 exit @EXIT_CODE@
@@ -361,6 +560,9 @@ class LauncherEngineExecutorTest {
                 .replace("@SCAN_ACTION@", scanAction)
                 .replace("@REPORT@", report)
                 .replace("@SOURCE@", "'\"$source\"'")
+                .replace("@POLICY_MODE@", gateMode)
+                .replace("@MINIMUM_SEVERITY@", minimumSeverity.toLowerCase(java.util.Locale.ROOT))
+                .replace("@INCOMPLETE_POLICY@", incompletePolicy)
                 .replace("@EXIT_CODE@", Integer.toString(exitCode));
     }
 
@@ -372,13 +574,17 @@ class LauncherEngineExecutorTest {
             String analysis,
             String gateMode,
             String decision,
-            int findings) {
+            int findings,
+            String minimumSeverity,
+            String incompletePolicy) {
         String properties() {
             return "version=" + version + "\n"
                     + "mode=" + mode + "\n"
                     + "exitCode=" + exitCode + "\n"
                     + "analysis=" + analysis + "\n"
                     + "gateMode=" + gateMode + "\n"
+                    + "minimumSeverity=" + minimumSeverity + "\n"
+                    + "incompletePolicy=" + incompletePolicy + "\n"
                     + "decision=" + decision + "\n"
                     + "findings=" + findings + "\n";
         }

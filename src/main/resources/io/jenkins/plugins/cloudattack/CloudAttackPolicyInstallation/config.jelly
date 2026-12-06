@@ -1,0 +1,33 @@
+<?jelly escape-by-default='true'?>
+<j:jelly xmlns:j="jelly:core" xmlns:f="/lib/form">
+  <f:entry title="Policy name" field="name">
+    <f:textbox/>
+  </f:entry>
+  <f:entry title="Trusted policy directory on agents" field="home">
+    <f:textbox/>
+  </f:entry>
+  <f:entry title="Gate mode" field="mode">
+    <f:select/>
+  </f:entry>
+  <f:entry title="Minimum severity" field="minimumSeverity">
+    <f:select/>
+  </f:entry>
+  <f:entry title="Incomplete analysis" field="incompleteAnalysis">
+    <f:select/>
+  </f:entry>
+  <f:entry title="Baseline JSON file name (optional)" field="baselineFile">
+    <f:textbox/>
+  </f:entry>
+  <f:entry title="Expected baseline SHA-256" field="baselineSha256">
+    <f:textbox/>
+  </f:entry>
+  <f:entry title="Exception JSON file name (optional)" field="exceptionsFile">
+    <f:textbox/>
+  </f:entry>
+  <f:entry title="Expected exception SHA-256" field="exceptionsSha256">
+    <f:textbox/>
+  </f:entry>
+  <f:entry>
+    <div>Policy files are administrator-managed inside this directory, pinned by SHA-256, and checked on the assigned agent. Node Tool Locations can set a per-agent directory. Exceptions must include a reason and future RFC3339 expiry; the engine validates their contents at scan time.</div>
+  </f:entry>
+</j:jelly>

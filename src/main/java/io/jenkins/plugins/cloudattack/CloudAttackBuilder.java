@@ -19,6 +19,7 @@ import jenkins.model.Jenkins;
 import jenkins.tasks.SimpleBuildStep;
 import org.jenkinsci.Symbol;
 import org.kohsuke.stapler.DataBoundConstructor;
+import org.kohsuke.stapler.DataBoundSetter;
 import org.kohsuke.stapler.QueryParameter;
 
 /** Native build step that runs the administrator-selected CloudAttack CLI on its assigned agent. */
@@ -29,6 +30,7 @@ public final class CloudAttackBuilder extends Builder implements SimpleBuildStep
     private final String installationName;
     private final String inputType;
     private final String inputPath;
+    private String policyInstallationName;
 
     @DataBoundConstructor
     public CloudAttackBuilder(String installationName, String inputType, String inputPath) {
@@ -49,6 +51,15 @@ public final class CloudAttackBuilder extends Builder implements SimpleBuildStep
 
     public String getInputPath() {
         return inputPath;
+    }
+
+    public String getPolicyInstallationName() {
+        return policyInstallationName;
+    }
+
+    @DataBoundSetter
+    public void setPolicyInstallationName(String policyInstallationName) {
+        this.policyInstallationName = trimToNull(policyInstallationName);
     }
 
     @Override
@@ -97,10 +108,34 @@ public final class CloudAttackBuilder extends Builder implements SimpleBuildStep
             return;
         }
 
+        EnginePolicy policy = EnginePolicy.defaults();
+        if (policyInstallationName != null) {
+            CloudAttackPolicyInstallation.DescriptorImpl policyDescriptor =
+                    Jenkins.get().getDescriptorByType(CloudAttackPolicyInstallation.DescriptorImpl.class);
+            CloudAttackPolicyInstallation selectedPolicy =
+                    policyDescriptor == null ? null : policyDescriptor.findInstallation(policyInstallationName);
+            if (selectedPolicy == null) {
+                failClosed(
+                        listener,
+                        "policy=unavailable",
+                        "The selected CloudAttack policy is unavailable. Ask a Jenkins administrator to configure it.");
+                return;
+            }
+            if (selectedPolicy.hasAutomaticInstallers()) {
+                failClosed(
+                        listener,
+                        "policy=automatic-provisioning-rejected",
+                        "Automatic CloudAttack policy installation is unsupported. Provision policy files manually.");
+                return;
+            }
+            selectedPolicy = selectedPolicy.forNode(node, listener);
+            policy = selectedPolicy.toEnginePolicy();
+        }
+
         CloudAttackToolInstallation nodeInstallation = selected.forNode(node, listener);
         EngineInstallation installation = nodeInstallation.toEngineInstallation();
         EngineCommand command =
-                EngineCommand.scan(parsedType, WorkspaceRelativePath.of(inputPath), EngineOutputFormat.JSON);
+                EngineCommand.scan(parsedType, WorkspaceRelativePath.of(inputPath), EngineOutputFormat.JSON, policy);
         EngineExecutionResult result = new LauncherEngineExecutor()
                 .execute(
                         installation,
@@ -115,28 +150,43 @@ public final class CloudAttackBuilder extends Builder implements SimpleBuildStep
             case COMPLETED -> {
                 listener.getLogger()
                         .printf(
-                                "CloudAttack execution=completed engineVersion=%s analysis=%s findings=%d policyMode=%s gateDecision=%s exitCode=%d%n",
+                                "CloudAttack execution=completed engineVersion=%s analysis=%s findings=%d policy=%s policyMode=%s minimumSeverity=%s incompletePolicy=%s gateDecision=%s exitCode=%d%n",
                                 result.engineVersion(),
                                 result.analysisStatus(),
                                 result.findingCount(),
+                                policy.name(),
                                 result.gateMode(),
+                                policy.minimumSeverity().name(),
+                                policy.incompleteAnalysis().cliValue(),
                                 result.gateDecision(),
                                 result.exitCode());
+                if ("incomplete".equals(result.analysisStatus())) {
+                    listener.getLogger()
+                            .println(
+                                    "CloudAttack analysis is incomplete; the selected administrator policy allows reporting it.");
+                }
             }
             case GATE_BLOCKED -> {
                 listener.getLogger()
                         .printf(
-                                "CloudAttack execution=completed analysis=%s findings=%d policyMode=%s gateDecision=blocked exitCode=%d%n",
-                                result.analysisStatus(), result.findingCount(), result.gateMode(), result.exitCode());
+                                "CloudAttack execution=completed analysis=%s findings=%d policy=%s policyMode=%s minimumSeverity=%s gateDecision=blocked exitCode=%d%n",
+                                result.analysisStatus(),
+                                result.findingCount(),
+                                policy.name(),
+                                result.gateMode(),
+                                policy.minimumSeverity().name(),
+                                result.exitCode());
                 failClosed(listener, "gate=blocked", "CloudAttack security gate blocked the build.");
             }
             case INCOMPLETE_ANALYSIS -> {
                 listener.getLogger()
                         .printf(
-                                "CloudAttack execution=incomplete analysis=%s findings=%d policyMode=%s gateDecision=%s exitCode=%d%n",
+                                "CloudAttack execution=incomplete analysis=%s findings=%d policy=%s policyMode=%s minimumSeverity=%s gateDecision=%s exitCode=%d%n",
                                 result.analysisStatus(),
                                 result.findingCount(),
+                                policy.name(),
                                 result.gateMode(),
+                                policy.minimumSeverity().name(),
                                 result.gateDecision(),
                                 result.exitCode());
                 failClosed(
@@ -208,12 +258,39 @@ public final class CloudAttackBuilder extends Builder implements SimpleBuildStep
             return items;
         }
 
+        public ListBoxModel doFillPolicyInstallationNameItems() {
+            Jenkins.get().checkPermission(Jenkins.READ);
+            ListBoxModel items = new ListBoxModel();
+            items.add("Built-in defaults (report-only, high, incomplete block)", "");
+            CloudAttackPolicyInstallation.DescriptorImpl descriptor =
+                    Jenkins.get().getDescriptorByType(CloudAttackPolicyInstallation.DescriptorImpl.class);
+            if (descriptor != null) {
+                for (CloudAttackPolicyInstallation policy : descriptor.getInstallations()) {
+                    items.add(policy.getName(), policy.getName());
+                }
+            }
+            return items;
+        }
+
         public FormValidation doCheckInstallationName(@QueryParameter String value) {
             Jenkins.get().checkPermission(Jenkins.READ);
             CloudAttackToolInstallation.DescriptorImpl descriptor =
                     Jenkins.get().getDescriptorByType(CloudAttackToolInstallation.DescriptorImpl.class);
             if (descriptor == null || descriptor.findInstallation(value) == null) {
                 return FormValidation.error("Select an administrator-managed CloudAttack installation.");
+            }
+            return FormValidation.ok();
+        }
+
+        public FormValidation doCheckPolicyInstallationName(@QueryParameter String value) {
+            Jenkins.get().checkPermission(Jenkins.READ);
+            if (value == null || value.isBlank()) {
+                return FormValidation.ok("Built-in report-only/high/block defaults");
+            }
+            CloudAttackPolicyInstallation.DescriptorImpl descriptor =
+                    Jenkins.get().getDescriptorByType(CloudAttackPolicyInstallation.DescriptorImpl.class);
+            if (descriptor == null || descriptor.findInstallation(value) == null) {
+                return FormValidation.error("Select an administrator-managed CloudAttack policy.");
             }
             return FormValidation.ok();
         }

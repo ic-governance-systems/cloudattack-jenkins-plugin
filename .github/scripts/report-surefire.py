@@ -69,9 +69,9 @@ def main() -> int:
     if failures or errors:
         print("Surefire reported failures or errors.", file=sys.stderr)
         return 1
-    if executor_tests != 8 or executor_skipped:
+    if executor_tests != 11 or executor_skipped:
         print(
-            "Expected all 8 LauncherEngineExecutorTest cases to execute without skips.",
+            "Expected all 11 LauncherEngineExecutorTest cases to execute without skips.",
             file=sys.stderr,
         )
         return 1

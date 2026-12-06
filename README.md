@@ -1,6 +1,6 @@
 # CloudAttack Security for Jenkins
 
-CloudAttack Security is a native Java Jenkins plugin for the separately distributed CloudAttack Community scanner. The plugin has a native Freestyle build step and uses Jenkins `SimpleBuildStep` APIs, with the proposed `cloudAttack` symbol annotated for future Pipeline use. Pipeline invocation has not been qualified. Its CAJ2 implementation supports administrator-managed v1.1.0 engine installations and agent-side scans of workspace-relative AWS IAM role inventory JSON or Terraform plan JSON.
+CloudAttack Security is a native Java Jenkins plugin for the separately distributed CloudAttack Community scanner. The plugin has a native Freestyle build step and uses Jenkins `SimpleBuildStep` APIs, with the proposed `cloudAttack` symbol annotated for future Pipeline use. Pipeline invocation has not been qualified. It supports administrator-managed v1.1.0 engine installations and agent-side scans of workspace-relative AWS IAM role inventory JSON or Terraform plan JSON.
 
 The IAM input is a role inventory object containing a top-level `RoleDetailList` or `Roles` array, such as AWS IAM `get-account-authorization-details` output. A standalone IAM policy document is unsupported and returns an input error. See [`examples/README.md`](examples/README.md) for ready-to-use IAM, Terraform, and incomplete-analysis examples, plus the current qualification status.
 
@@ -30,10 +30,11 @@ The installable HPI is written to `target/cloudattack.hpi`. CI runs verification
 
 1. A Jenkins administrator provisions and verifies the v1.1.0 executable on eligible agents.
 2. Under **Manage Jenkins > Tools**, add a **CloudAttack Community CLI** installation with name, agent executable path, expected version `1.1.0`, verified SHA-256 and timeout.
-3. A Freestyle job selects that installation, **AWS IAM role inventory JSON** or **Terraform plan JSON**, and a workspace-relative input path. IAM input must contain `RoleDetailList` or `Roles`; a standalone IAM policy JSON document is rejected.
-4. The plugin rejects controller execution, checks the input and executable identity on the agent, then invokes the CLI through Jenkins `Launcher` with fixed structured arguments.
-5. JSON output is captured and validated within a 16 MiB limit. Console output contains only sanitized status fields. Errors, gate blocks, timeouts and incomplete analysis fail the build.
+3. Optionally add a **CloudAttack Security Policy** installation. Choose `report-only`, `new-or-changed` or `all`, set a minimum severity and retain the default fail-closed incomplete-analysis behavior unless reporting incomplete results is an approved choice. Baseline and exception files must live in an administrator-managed agent directory and be pinned by SHA-256.
+4. A Freestyle job selects the CLI installation, a policy (or the backward-compatible built-in `report-only`/`high`/`block` default), **AWS IAM role inventory JSON** or **Terraform plan JSON**, and a workspace-relative input path. IAM input must contain `RoleDetailList` or `Roles`; a standalone IAM policy JSON document is rejected.
+5. The plugin rejects controller execution, checks the input, executable identity and any pinned policy sources on the agent, then invokes the CLI through Jenkins `Launcher` with fixed structured arguments. It supplies an explicit plugin-owned config and policy flags so workspace `.cloudattack.yml` files cannot override the selected policy.
+6. JSON output is captured and validated within a 16 MiB limit. Console output contains only sanitized status fields. Errors, gate blocks, timeouts and incomplete analysis fail the build unless the selected administrator policy explicitly allows reporting incomplete analysis.
 
-The plugin does not download the scanner, accept job-supplied executable paths or arguments, request cloud credentials, transmit scan data or add telemetry. A successful Jenkins build requires a completed scan and a passed engine gate; a gate-blocked or incomplete scan fails closed.
+The plugin does not download the scanner, accept job-supplied executable or policy paths or arguments, request cloud credentials, transmit scan data or add telemetry. A successful Jenkins build requires a valid report and a passed engine gate; policy input errors always fail closed.
 
 See `docs/development.md` for isolated development and local agent instructions, `docs/security-model.md` for trust requirements, and `docs/engine-integration.md` for the exact supported CLI contract.

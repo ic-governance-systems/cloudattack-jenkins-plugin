@@ -39,7 +39,7 @@ public final class WindowsFixtureMain {
                     config.getProperty("version", "1.1.0"));
             return 0;
         }
-        if (!validScanArguments(args)) {
+        if (!validScanArguments(args, config)) {
             return 9;
         }
         Path root = Path.of("").toRealPath();
@@ -64,15 +64,39 @@ public final class WindowsFixtureMain {
         return exitCode;
     }
 
-    private static boolean validScanArguments(String[] args) {
-        return args.length == 8
-                && "scan".equals(args[0])
-                && ("--input".equals(args[1]) || "--terraform-plan".equals(args[1]))
-                && "--format".equals(args[3])
-                && "json".equals(args[4])
-                && "--incomplete-analysis".equals(args[5])
-                && "block".equals(args[6])
-                && "--redact-sensitive=true".equals(args[7]);
+    private static boolean validScanArguments(String[] args, Properties config) throws IOException {
+        if (args.length < 14
+                || !"scan".equals(args[0])
+                || (!("--input".equals(args[1]) || "--terraform-plan".equals(args[1])))
+                || !"--format".equals(args[3])
+                || !"json".equals(args[4])
+                || !"--config".equals(args[5])
+                || !"--mode".equals(args[7])
+                || !"--minimum-severity".equals(args[9])
+                || !"--incomplete-analysis".equals(args[11])
+                || !"--redact-sensitive=true".equals(args[13])) {
+            return false;
+        }
+        Path configFile = Path.of(args[6]);
+        if (!configFile.isAbsolute()
+                || !Files.isRegularFile(configFile)
+                || !"version: 1"
+                        .equals(Files.readString(configFile, StandardCharsets.UTF_8)
+                                .trim())
+                || !config.getProperty("gateMode", "report-only").equals(args[8])
+                || !config.getProperty("minimumSeverity", "HIGH").equalsIgnoreCase(args[10])
+                || !config.getProperty("incompletePolicy", "block").equals(args[12])) {
+            return false;
+        }
+        for (int i = 14; i < args.length; i += 2) {
+            if (i + 1 >= args.length
+                    || (!("--baseline".equals(args[i]) || "--exceptions".equals(args[i])))
+                    || !Path.of(args[i + 1]).isAbsolute()
+                    || !Files.isRegularFile(Path.of(args[i + 1]))) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static String report(String inputFlag, Properties config) {
@@ -83,7 +107,9 @@ public final class WindowsFixtureMain {
                 + "\"scan\":{\"source_type\":\"" + sourceType + "\"},\"summary\":{\"total\":" + findings
                 + "},\"findings\":" + findingsJson + ",\"analysis\":{\"status\":\""
                 + config.getProperty("analysis", "complete") + "\"},\"gate\":{\"mode\":\""
-                + config.getProperty("gateMode", "report-only") + "\",\"decision\":\""
+                + config.getProperty("gateMode", "report-only") + "\",\"minimum_severity\":\""
+                + config.getProperty("minimumSeverity", "HIGH") + "\",\"incomplete_analysis\":\""
+                + config.getProperty("incompletePolicy", "block") + "\",\"decision\":\""
                 + config.getProperty("decision", "passed")
                 + "\"},\"compatibility\":{\"engine_version\":\"1.1.0\",\"report_schema\":\"1.2\"},"
                 + "\"privacy\":{\"sensitive_values_redacted\":true}}";

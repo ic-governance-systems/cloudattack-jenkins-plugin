@@ -14,6 +14,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -62,12 +63,27 @@ public final class LauncherEngineExecutor implements EngineExecutor {
         }
 
         long deadline = System.nanoTime() + timeout.toNanos();
+        FilePath policyConfig = null;
         try {
             AgentFiles.validateInput(workspace, command.input().value());
             AgentFiles.ExecutableInfo executable = AgentFiles.inspectExecutable(workspace, installation.executable());
             if (!installation.expectedSha256().equalsIgnoreCase(executable.sha256())) {
                 return error(-1);
             }
+            EnginePolicy policy = command.policy();
+            String baselinePath = policy.baselineFile() == null
+                    ? null
+                    : AgentFiles.inspectPolicyFile(
+                                    workspace, policy.policyDirectory(), policy.baselineFile(), policy.baselineSha256())
+                            .canonicalPath();
+            String exceptionsPath = policy.exceptionsFile() == null
+                    ? null
+                    : AgentFiles.inspectPolicyFile(
+                                    workspace,
+                                    policy.policyDirectory(),
+                                    policy.exceptionsFile(),
+                                    policy.exceptionsSha256())
+                            .canonicalPath();
 
             LimitedCapture versionOutput = new LimitedCapture(maximumOutputBytes);
             int versionExit = launchAndWait(
@@ -86,9 +102,11 @@ public final class LauncherEngineExecutor implements EngineExecutor {
                         EngineExecutionResult.Status.EXECUTION_ERROR, versionExit, versionOutput.truncated());
             }
 
+            // Explicit config prevents a workspace .cloudattack.yml from affecting this scan.
+            policyConfig = workspace.createTextTempFile("cloudattack-policy-", ".yml", "version: 1\n", false);
             List<String> commandLine = new ArrayList<>();
             commandLine.add(executable.canonicalPath());
-            commandLine.addAll(command.arguments());
+            commandLine.addAll(command.arguments(policyConfig.getRemote(), baselinePath, exceptionsPath));
             LimitedCapture reportOutput = new LimitedCapture(AgentFiles.MAX_REPORT_BYTES);
             int scanExit = launchAndWait(launcher, workspace, commandLine, reportOutput, remainingMillis(deadline));
             if (scanExit == Integer.MIN_VALUE) {
@@ -105,7 +123,8 @@ public final class LauncherEngineExecutor implements EngineExecutor {
             if (report == null) {
                 return error(scanExit);
             }
-            if ("incomplete".equals(report.analysisStatus())) {
+            if ("incomplete".equals(report.analysisStatus())
+                    && policy.incompleteAnalysis() == EnginePolicy.IncompleteAnalysis.BLOCK) {
                 return new EngineExecutionResult(
                         EngineExecutionResult.Status.INCOMPLETE_ANALYSIS,
                         scanExit,
@@ -141,6 +160,19 @@ public final class LauncherEngineExecutor implements EngineExecutor {
             return error(scanExit);
         } catch (IOException e) {
             return error(-1);
+        } finally {
+            if (policyConfig != null) {
+                try {
+                    if (!policyConfig.delete()) {
+                        listener.getLogger().println("CloudAttack temporary policy config cleanup failed.");
+                    }
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw e;
+                } catch (IOException e) {
+                    listener.getLogger().println("CloudAttack temporary policy config cleanup failed.");
+                }
+            }
         }
     }
 
@@ -248,6 +280,8 @@ public final class LauncherEngineExecutor implements EngineExecutor {
             }
             String analysisStatus = analysis.optString("status");
             String gateMode = gate.optString("mode");
+            String minimumSeverity = gate.optString("minimum_severity").toUpperCase(Locale.ROOT);
+            String incompletePolicy = gate.optString("incomplete_analysis").toLowerCase(Locale.ROOT);
             String gateDecision = gate.optString("decision");
             int findingCount = summary.optInt("total", -1);
             if ((!"complete".equals(analysisStatus) && !"incomplete".equals(analysisStatus))
@@ -255,6 +289,9 @@ public final class LauncherEngineExecutor implements EngineExecutor {
                             && !"new-or-changed".equals(gateMode)
                             && !"all".equals(gateMode))
                     || (!"passed".equals(gateDecision) && !"blocked".equals(gateDecision))
+                    || !command.policy().mode().cliValue().equals(gateMode)
+                    || !command.policy().minimumSeverity().name().equals(minimumSeverity)
+                    || !command.policy().incompleteAnalysis().cliValue().equals(incompletePolicy)
                     || findingCount < 0
                     || findingCount != findings.size()) {
                 return null;

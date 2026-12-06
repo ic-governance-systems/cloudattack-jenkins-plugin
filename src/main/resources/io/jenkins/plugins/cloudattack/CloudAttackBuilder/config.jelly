@@ -3,6 +3,9 @@
   <f:entry title="Trusted engine installation" field="installationName">
     <f:select/>
   </f:entry>
+  <f:entry title="Administrator-managed security policy" field="policyInstallationName">
+    <f:select/>
+  </f:entry>
   <f:entry title="Input type" field="inputType">
     <f:select/>
   </f:entry>
