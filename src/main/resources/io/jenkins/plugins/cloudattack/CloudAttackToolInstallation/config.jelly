@@ -1,0 +1,27 @@
+<?jelly escape-by-default='true'?>
+<j:jelly xmlns:j="jelly:core" xmlns:f="/lib/form">
+  <f:section title="CloudAttack Community CLI">
+    <f:entry>
+      <f:repeatableHeteroProperty field="installations" hasHeader="true" addCaption="Add CloudAttack installation">
+        <f:entry title="Installation name" field="name">
+          <f:textbox/>
+        </f:entry>
+        <f:entry title="Approved executable path on agents" field="home">
+          <f:textbox/>
+        </f:entry>
+        <f:entry title="Expected engine version" field="expectedVersion">
+          <f:textbox default="1.1.0"/>
+        </f:entry>
+        <f:entry title="Expected executable SHA-256" field="expectedSha256">
+          <f:textbox/>
+        </f:entry>
+        <f:entry title="Execution timeout (seconds)" field="timeoutSeconds">
+          <f:number default="120" min="1" max="600"/>
+        </f:entry>
+      </f:repeatableHeteroProperty>
+    </f:entry>
+    <f:entry>
+      <div>Agent-specific executable locations may be configured with Jenkins Tool Locations for the matching node. CloudAttack installations are manually provisioned; the plugin does not download binaries.</div>
+    </f:entry>
+  </f:section>
+</j:jelly>

@@ -55,4 +55,23 @@ The v1.1.0 release supports Linux amd64/arm64, Windows amd64, and macOS amd64/ar
 
 ## CAJ2 adapter boundary
 
-The plugin should select only an administrator-managed engine installation. Job data may identify a workspace-relative supported input and validated policy/report options, never a binary path, URL, arbitrary command, or credentials. Execution must use the assigned agent Launcher and FilePath, structured arguments, a bounded deadline and output limit, cancellation, and explicit exit mapping. Do not run scanner code on the controller.
+The implementation selects only an administrator-managed engine installation. The supported installation identity is fixed to Community v1.1.0 and includes an agent path, expected SHA-256 and a 1–600 second timeout. Node Tool Locations may translate the administrator path for a node. Jobs can select the installation name, one supported input type, and a workspace-relative path; they cannot supply an executable, URL, arbitrary argument or credential.
+
+The build step sends the fixed structured arguments through Jenkins `Launcher` on the assigned non-controller agent:
+
+```text
+cloudattack scan --input <workspace-relative-file> --format json --incomplete-analysis block --redact-sensitive=true
+cloudattack scan --terraform-plan <workspace-relative-file> --format json --incomplete-analysis block --redact-sensitive=true
+```
+
+Before scanning, the adapter validates the input on the agent, checks the executable is an executable regular file within the configured size limit, calculates its SHA-256, and runs `cloudattack version`. The version output must match the configured 1.1.0 identity and include revision/build metadata. The scan report is captured from stdout into a bounded buffer (16 MiB); stderr is drained and discarded. No report file is created in the workspace and scanner output is never copied into the console.
+
+The adapter validates JSON schema `1.2`, tool name `cloudattack`, edition `community`, expected tool version, expected source type, `compatibility.engine_version`, `compatibility.report_schema`, a true sensitive-redaction marker, supported analysis and gate values, and finding-count consistency. Exit 0 is accepted only for complete analysis and a `passed` gate decision. Exit 1 is accepted only as a reported gate block. Incomplete analysis, exit 2, unexpected exit codes, timeout, missing/oversized/malformed/inconsistent JSON, wrong version, or wrong checksum fail the build. A gate-blocked result is a successful scanner execution but a failing Jenkins build; the console uses separate status fields.
+
+CAJ2 fixtures exercise these semantics but are not CloudAttack Community. Linux tests retain the existing agent-side executable fixture. Windows tests package the same Java-only synthetic fixture into a native app image with the agent JDK's `jpackage`; production execution still goes directly through Jenkins `Launcher` and does not invoke a shell. CI requires all eight executor tests to run with zero skips on both operating systems. These fixtures prove the adapter contract only; they are not engine validation.
+
+No owner-approved v1.1.0 executable was supplied in this environment, so real synthetic IAM and Terraform scans, release checksum/provenance verification, and actual engine qualification remain incomplete. Obtain the Windows AMD64 executable through the approved owner-controlled process, verify its published checksum and available provenance, provision it in a protected agent directory, then run the documented least-privilege IAM, excessive IAM, Terraform plan, malformed-input, and incomplete-analysis cases before recording real-engine qualification.
+
+The engine automatically discovers `.cloudattack.yml` and supports explicit `--config`. This initial plugin does not surface trusted policy selection; jobs may therefore be influenced by discovered workspace policy. CAJ3 must define administrator-controlled policy, baseline/exception trust, gate mode, severity and incomplete-analysis settings. The plugin currently always requests JSON, redaction and `--incomplete-analysis block`; it does not claim zero findings or a passed gate without a validated report.
+
+The hash/version check and process launch are separate operations. Agent administrators must protect the executable directory from job users; the checksum does not stop an actor with write access from replacing the approved binary between verification and execution. Workspace validation also has a residual check/open race. Restrict these builds to appropriately isolated agents.

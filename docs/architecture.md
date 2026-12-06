@@ -1,25 +1,29 @@
 # Architecture
 
-## CAJ1 components
+## CAJ1 foundation
 
-The plugin is a Java Jenkins HPI. CloudAttackBuilder is registered as a Jenkins Builder through its DescriptorImpl extension. It uses Jenkins data binding for one workspace-relative input field and implements SimpleBuildStep so the eventual execution path can receive Run, FilePath, Launcher, environment, and TaskListener from Jenkins.
+The plugin is a Java Jenkins HPI. `CloudAttackBuilder` is registered through a Jenkins `@Extension` descriptor and implements `SimpleBuildStep`. Jenkins supplies the `Run`, workspace `FilePath`, assigned `Launcher`, environment and `TaskListener`. The descriptor is annotated with the proposed `cloudAttack` Pipeline symbol; Pipeline invocation remains unqualified.
 
-CAJ1 validates the configured path and fails the build with a fixed, safe message. It never resolves or opens the input file and never starts a process. There is no scanner implementation in this release.
+CAJ1 accepted job configuration and deliberately failed closed because it did not execute a scan. That behavior was demonstrated by the owner on a local Jenkins controller. CAJ1 source and HPI contain no CloudAttack engine implementation or executable.
 
-EngineCommand is a typed argument value for the v1.1.0 scan inputs and output formats. EngineInstallation represents a resolved administrator-managed executable. EngineExecutor defines the future Jenkins-agent execution seam. CAJ1 provides no EngineInstallation provider and no EngineExecutor implementation.
+## CAJ2 execution path
 
-## CAJ2 execution flow
+1. An administrator manually provisions a CloudAttack Community 1.1.0 executable on approved agent machines and configures an installation name, agent path, expected version, SHA-256 and timeout. Jenkins Tool Locations can map paths per node. Jobs select only the installation name.
+2. The build step rejects the built-in controller, resolves the selected tool for its assigned node, and uses `FilePath` agent callables to validate the workspace input and executable identity on that agent.
+3. The agent-side input check resolves a regular file below the real workspace root, rejects traversal and symbolic-link escapes, and enforces the engine's 128 MiB JSON input limit.
+4. The plugin constructs a fixed list of CLI arguments from the supported input type and validated relative path. It checks `cloudattack version` output, expected version and executable SHA-256 before scanning.
+5. Jenkins `Launcher` starts the scanner in the assigned workspace with a single deadline. The build step captures at most 16 MiB of JSON stdout, discards stderr without logging it, and preserves interruption/cancellation.
+6. The plugin parses and validates report schema, tool edition/version, input source type, analysis completeness, gate mode/decision, compatibility metadata, redaction marker and finding count. It treats exit 0, gate-block exit 1, and execution-error exit 2 as distinct states. Missing, oversized, malformed, incomplete, inconsistent or unexpected output fails closed.
+7. Jenkins logs only bounded status fields; it never prints the input, command line, report body or scanner diagnostics.
 
-1. An administrator provisions and selects a reviewed engine installation for an agent platform. The job cannot configure an executable path or URL.
-2. The build step obtains its assigned workspace and Launcher from Jenkins.
-3. The step confirms it is running on an agent and fails closed if the assigned executor is the controller or built-in node.
-4. The step resolves configured input under the FilePath workspace, rejecting traversal and unsafe links.
-5. The step builds a structured EngineCommand from validated options. It never concatenates a shell string.
-6. An EngineExecutor starts the administrator-selected executable through the assigned agent Launcher, with a deadline, bounded output, cancellation, and explicit result mapping.
-7. The Run records a distinct pass, gate block, execution error, timeout, or cancellation. Missing functionality and incomplete execution fail closed.
+No scanner process is launched on the controller. The executable and report are not copied into the HPI. Scan JSON is read from bounded stdout, avoiding a plugin-created report file in the untrusted workspace.
 
-This is a design contract, not implemented CAJ2 behavior.
+## Interfaces and dependencies
 
-## Dependencies
+`EngineCommand` describes the fixed v1.1.0 arguments, `EngineInstallation` carries administrator-selected identity, and `EngineExecutor` is the seam used by `LauncherEngineExecutor`. `CloudAttackToolInstallation` is a Jenkins `ToolInstallation` with node-specific path translation. `AgentFiles` contains the `ControllerToAgentFileCallable` checks.
 
-Jenkins core APIs are supplied by the pinned plugin parent and BOM. The only production plugin dependency is Jenkins structs for the Pipeline symbol. Test Harness, Jenkins JUnit integration and JUnit Jupiter are test-scoped. No CloudAttack module, source, executable, network client, cloud SDK, or telemetry dependency is present.
+Production dependencies remain limited to Jenkins APIs and `structs` for the Pipeline symbol. Jenkins Test Harness and JUnit are test-scoped. No CloudAttack module, source, executable, network client, cloud SDK or telemetry dependency is present.
+
+## Qualification boundary
+
+The implementation has deterministic synthetic fixtures for its command/process/report contract. CAJ2 is not qualified until the trusted v1.1.0 release executable is supplied and verified, real synthetic-input scans are run, Jenkins Test Harness verification passes on an actual test agent, and supported agent platforms are qualified. See `docs/roadmap.md` for status.

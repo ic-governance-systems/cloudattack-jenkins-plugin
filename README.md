@@ -1,6 +1,8 @@
 # CloudAttack Security for Jenkins
 
-Native Jenkins plugin foundation for CloudAttack Community. The CAJ1 build step registers in Freestyle and Pipeline-capable Jenkins UI, validates a workspace-relative input path, and then fails closed with an explicit message. It does not run a security scan. Real engine execution is planned for CAJ2.
+CloudAttack Security is a native Java Jenkins plugin for the separately distributed CloudAttack Community scanner. The plugin has a native Freestyle build step and uses Jenkins `SimpleBuildStep` APIs, with the proposed `cloudAttack` symbol annotated for future Pipeline use. Pipeline invocation has not been qualified. Its CAJ2 implementation supports administrator-managed v1.1.0 engine installations and agent-side scans of workspace-relative AWS IAM policy JSON or Terraform plan JSON.
+
+CAJ2 implementation is present but not qualified as complete: a verified v1.1.0 executable was not supplied for real scans, and the current sandbox could not complete Maven test compilation. The fixture tests are not a substitute for the engine. See `docs/roadmap.md` and `docs/engine-integration.md` for evidence and remaining requirements.
 
 ## Compatibility
 
@@ -8,31 +10,30 @@ Native Jenkins plugin foundation for CloudAttack Community. The CAJ1 build step 
 - Plugin development and compilation: Java 21.
 - Jenkins controller and agent runtime: Java 21 or 25, supported by the selected Jenkins baseline.
 - Maven: 3.9.6 or newer; this project uses the pinned Jenkins plugin parent 6.2250.va_d01d559a_209 and dependency BOM 7237.v5071b_f4589f1.
-
-The baseline follows current Jenkins LTS and plugin development guidance. Recheck the Jenkins hosting baseline before release qualification.
+- Initial engine target: CloudAttack Community v1.1.0, manually provisioned by a Jenkins administrator.
 
 ## Licence separation
 
-This plugin is MIT licensed. CloudAttack Community is separately distributed under its own licence. The engine source and executable are not copied or bundled in the HPI. Formal Jenkins hosting and licensing approval remains pending.
+This plugin is MIT licensed. CloudAttack Community is separately distributed under its own licence. Engine source and executables are not copied or bundled in the HPI. Formal Jenkins hosting and licensing approval remains pending.
 
-## Build
+## Build and verify
 
 Use Java 21 and Maven 3.9.6 or newer:
 
-    mvn -B clean verify
+```text
+mvn -B clean verify
+```
 
-The installable HPI, when the build succeeds, is written to target/cloudattack.hpi. CI runs verification and uploads the HPI and test reports. CI does not publish releases.
+The installable HPI is written to `target/cloudattack.hpi`. CI runs verification and uploads test reports and the HPI; CI does not publish releases.
 
-## Foundation behavior
+## Configure and run
 
-Add the “CloudAttack Security (foundation only)” build step to a Freestyle job. The input field accepts only a workspace-relative path. A build invoking the step fails and logs that no security scan was performed. This is deliberate: a successful build must never be mistaken for a successful scan before CAJ2 exists.
+1. A Jenkins administrator provisions and verifies the v1.1.0 executable on eligible agents.
+2. Under **Manage Jenkins > Tools**, add a **CloudAttack Community CLI** installation with name, agent executable path, expected version `1.1.0`, verified SHA-256 and timeout.
+3. A Freestyle job selects that installation, one supported input type and a workspace-relative input path.
+4. The plugin rejects controller execution, checks the input and executable identity on the agent, then invokes the CLI through Jenkins `Launcher` with fixed structured arguments.
+5. JSON output is captured and validated within a 16 MiB limit. Console output contains only sanitized status fields. Errors, gate blocks, timeouts and incomplete analysis fail the build.
 
-The descriptor also carries the future Pipeline symbol cloudAttack. The step does not accept an executable path, URL, command string, or credentials.
+The plugin does not download the scanner, accept job-supplied executable paths or arguments, request cloud credentials, transmit scan data or add telemetry. A successful Jenkins build requires a completed scan and a passed engine gate; a gate-blocked or incomplete scan fails closed.
 
-## Local Jenkins demonstration
-
-See docs/development.md for isolated local controller instructions. No Jenkins instance was launched or modified during CAJ1 setup.
-
-## Roadmap and limitations
-
-See docs/roadmap.md and docs/engine-integration.md. CAJ1 provides the native extension, configuration, trust-boundary documentation, and an execution interface. It does not execute CloudAttack, evaluate policy, gate builds on findings, publish reports, or establish hosting approval.
+See `docs/development.md` for isolated development and local agent instructions, `docs/security-model.md` for trust requirements, and `docs/engine-integration.md` for the exact supported CLI contract.

@@ -1,39 +1,36 @@
 # Security model
 
-## Trust boundaries
+## Trust boundaries and controls
 
 | Boundary | Trust and controls |
 | --- | --- |
-| Jenkins administrator | Selects the engine installation and global policy in CAJ2. Must protect executable integrity and agent assignments. CAJ1 has no engine installation setting. |
-| Job configurator | Controls the workspace-relative input path. Path validation rejects absolute paths, parent traversal, current-directory segments, and control characters. The configured value is untrusted. |
-| Build user | May trigger jobs according to Jenkins authorization. Credentials are not requested by this plugin. |
-| Controller | Loads plugin code and coordinates builds. CAJ1 performs no scan process launch, network call, or input read on the controller. |
-| Build agent | Future scanner execution must use Jenkins Launcher on the assigned agent and FilePath for its workspace. The adapter must reject the controller or built-in node. Agent administrators and workloads remain trusted according to Jenkins' agent security model. |
-| Workspace | Build-controlled and potentially hostile, especially for pull requests. CAJ2 must constrain reads to the workspace, account for symlinks and races, and avoid trusting workspace-provided executables. |
-| Engine executable | In CAJ2, must be provisioned and integrity-checked by an administrator. Jobs cannot select arbitrary executable paths or URLs. CAJ1 bundles and downloads no engine. |
-| Scan output | In CAJ2, is untrusted data. Bound it, avoid logging raw input or secrets, escape rendered text, and never render report-supplied HTML. CAJ1 emits only fixed text. |
+| Jenkins administrator | Configures the approved installation name, agent executable path, expected 1.1.0 version, SHA-256 and timeout. Protects engine directories and agent assignments. Configuration requires `Jenkins.ADMINISTER`. |
+| Job configurator | Selects a configured installation by name and provides a validated workspace-relative input path and one of two fixed input types. Cannot provide a binary path, URL, raw argument list, policy file path or credentials. |
+| Build user | Can trigger jobs according to Jenkins authorization. The plugin requests no cloud credentials. Jenkins authorization remains authoritative. |
+| Controller | Loads plugin code and coordinates the build. Controller and built-in node execution is rejected. Scanner process and filesystem checks are sent through the build's agent `Launcher` and `FilePath`. |
+| Build agent | Runs the engine and inspects input/binary paths. Agent administrators, agent OS account, and workloads sharing that agent are trusted. A compromised agent can replace binaries, alter files, forge reports and observe scan data. |
+| Workspace | Job-controlled and potentially hostile. Input is resolved on the assigned agent below the real workspace root, must be a regular file, and is rejected if traversal or symlink/junction resolution escapes the root. Input JSON is capped at 128 MiB. |
+| Engine executable | Manually provisioned by an administrator. The agent computes SHA-256 and checks `cloudattack version` against the configured 1.1.0 identity before each scan. The checksum detects unexpected changes between provisioning and use; it does not protect against an actor who can replace both the executable and the configured checksum, or race a replacement after verification. Restrict write access to the executable directory and agent configuration. |
+| Scan output | Scanner stdout is untrusted. The plugin captures at most 16 MiB, discards stderr, validates required JSON fields and records only sanitized status data. It does not render report HTML. |
 
 ## Current safeguards
 
-- No scanner or arbitrary command is executed.
-- No cloud credentials, external transmission, telemetry, scan endpoint, or binary download is introduced.
-- Workspace input paths are validated in the data-bound constructor and at form validation.
-- The configuration help is static and HTML-escaped by Jenkins Jelly; user input is not included in HTML.
-- The descriptor's read-only form validation checks Jenkins READ permission. No state-changing web endpoint exists.
-- Jenkins core handles job configuration submissions, authentication, authorization and CSRF protection.
-- A build invocation logs that the scan is unavailable and throws AbortException. It cannot report a successful scan.
-- Plugin source and engine licensing are kept separate. The engine source and executable are not included.
+- No engine binary is bundled or downloaded. There is no network call, telemetry, cloud credential request or scan HTTP endpoint.
+- The controller is rejected before scanner execution. Structured arguments are passed through Jenkins `Launcher`; the plugin does not invoke `Runtime.exec`, `ProcessBuilder`, a shell, or a user-supplied command.
+- Version output is bounded to 4 KiB; scan JSON is bounded to 16 MiB and input size to 128 MiB. A single administrator-configured timeout covers identity and scan operations. Jenkins interruption is propagated and `Proc` is killed on timeout/interruption.
+- Scanner stdout and stderr are not written to the Jenkins console. Logs include only status, exit code, finding count and policy decision. Input contents, raw reports, scanner diagnostics, environment variables and credentials are not logged.
+- JSON must match schema 1.2, the Community edition and configured version, the selected source type, compatibility metadata, redaction marker, analysis status, gate mode/decision and finding count. Missing or inconsistent output fails closed.
+- Jelly uses `escape-by-default='true'`. Form validation is permission checked; tool configuration requires administrator permission. No state-changing HTTP endpoint is added.
+- The plugin is MIT licensed. CloudAttack Community remains separately distributed under its own licence. Engine source and binary are absent from the plugin.
 
-## CAJ2 and later risks to address
+## Residual risks and deployment requirements
 
-- **Command injection:** pass typed arguments through Launcher; never assemble shell commands or interpolate untrusted values.
-- **Workspace traversal:** normalize paths beneath FilePath, reject traversal and absolute paths, and resolve on the agent.
-- **Symbolic links and races:** reject symlink escapes and use agent-side safe file operations; recheck at open time to reduce time-of-check/time-of-use races.
-- **Agent trust:** run only on an assigned non-controller agent with the administrator-selected engine; document that a compromised agent can alter binaries, inputs and reports.
-- **Executable integrity:** verify administrator-provisioned version and digest; do not auto-download arbitrary binaries.
-- **Untrusted pull requests:** treat plans, policy files, baselines, exceptions and workspace executables as attacker-controlled; do not expose secrets to untrusted jobs.
-- **Report injection:** bound output, sanitize diagnostics, escape Jelly/rendered report content, and never trust embedded HTML.
-- **Resource exhaustion:** impose bounded runtime, output size, input size and cancellation; terminate the agent process on timeout or interruption.
-- **Credential exposure:** do not print command lines, environment contents, raw plans, secrets or unredacted reports.
+- **Agent trust and shared OS accounts:** Jenkins agent isolation is not a process sandbox. Avoid sharing agents with untrusted jobs. Use separate OS identities and dedicated, appropriately isolated agents for security-sensitive scans.
+- **Executable integrity race:** hashing then executing a path has a time-of-check/time-of-use window. A checksum alone does not protect an executable directory writable by an attacker. Provision into administrator-owned, non-job-writable locations; agent administrators remain trusted.
+- **Workspace races:** input validation and scanner open are separate operations. A concurrent process on the same agent may replace the file after validation. Isolate builds and workspaces; treat all workspace data as attacker-controlled.
+- **Links and filesystem semantics:** the plugin rejects symlinks and checks canonical paths to catch junction escapes, but filesystem races and platform-specific link behavior remain. Cross-platform qualification is pending.
+- **Untrusted pull requests:** policy files discovered by the engine can be job-controlled and may weaken a gate. CAJ3 must make trusted policy selection and gate behavior explicit. Do not expose credentials to untrusted jobs.
+- **Resource exhaustion:** input, report, output and runtime are bounded. Agent CPU, disk use, process descendants, concurrent builds and scanner-specific memory use still require Jenkins/OS resource controls.
+- **Output tampering:** JSON is captured from the scanner process channel and validated, but a compromised engine or build agent can fabricate output. A checksum is useful only under the trusted agent-directory assumptions above.
 
-Any future endpoint that changes configuration must require appropriate Jenkins permissions and use POST with Jenkins CSRF protection. Avoid adding endpoints without a concrete need.
+Any future state-changing endpoint must enforce Jenkins permissions, use POST and retain Jenkins CSRF protection. Add endpoints only when a concrete feature requires them.

@@ -5,26 +5,46 @@ import hudson.EnvVars;
 import hudson.Extension;
 import hudson.FilePath;
 import hudson.Launcher;
+import hudson.model.Computer;
+import hudson.model.Executor;
+import hudson.model.Node;
 import hudson.model.TaskListener;
 import hudson.tasks.BuildStepDescriptor;
 import hudson.tasks.Builder;
 import hudson.util.FormValidation;
+import hudson.util.ListBoxModel;
 import java.io.IOException;
+import java.time.Duration;
 import jenkins.model.Jenkins;
 import jenkins.tasks.SimpleBuildStep;
 import org.jenkinsci.Symbol;
 import org.kohsuke.stapler.DataBoundConstructor;
 import org.kohsuke.stapler.QueryParameter;
 
-/** CAJ1 foundation step. CAJ1 deliberately does not execute a security scan. */
+/** Native build step that runs the administrator-selected CloudAttack CLI on its assigned agent. */
 public final class CloudAttackBuilder extends Builder implements SimpleBuildStep {
     private static final long serialVersionUID = 1L;
+    private static final int MAX_VERSION_OUTPUT_BYTES = 4096;
 
+    private final String installationName;
+    private final String inputType;
     private final String inputPath;
 
     @DataBoundConstructor
-    public CloudAttackBuilder(String inputPath) {
-        this.inputPath = WorkspaceRelativePath.of(inputPath).value();
+    public CloudAttackBuilder(String installationName, String inputType, String inputPath) {
+        this.installationName = trimToNull(installationName);
+        this.inputType = trimToNull(inputType);
+        this.inputPath = inputPath == null || inputPath.isBlank()
+                ? null
+                : WorkspaceRelativePath.of(inputPath).value();
+    }
+
+    public String getInstallationName() {
+        return installationName;
+    }
+
+    public String getInputType() {
+        return inputType;
     }
 
     public String getInputPath() {
@@ -35,15 +55,113 @@ public final class CloudAttackBuilder extends Builder implements SimpleBuildStep
     public void perform(
             hudson.model.Run<?, ?> run, FilePath workspace, EnvVars env, Launcher launcher, TaskListener listener)
             throws InterruptedException, IOException {
-        failClosed(listener);
+        Executor executor = run.getExecutor();
+        Computer computer = executor == null ? null : executor.getOwner();
+        Node node = computer == null ? null : computer.getNode();
+        if (computer == null || computer == Jenkins.get().toComputer() || node == null || node == Jenkins.get()) {
+            failClosed(listener, "execution=controller-rejected", "CloudAttack scans must run on a build agent.");
+            return;
+        }
+        if (workspace == null || installationName == null || inputPath == null || inputType == null) {
+            failClosed(
+                    listener,
+                    "configuration=incomplete",
+                    "CloudAttack configuration is incomplete. Select a trusted installation, input type, and workspace-relative input.");
+            return;
+        }
+
+        EngineCommand.InputType parsedType;
+        try {
+            parsedType = EngineCommand.InputType.valueOf(inputType);
+        } catch (IllegalArgumentException e) {
+            failClosed(listener, "configuration=invalid-input-type", "CloudAttack input type is not supported.");
+            return;
+        }
+
+        CloudAttackToolInstallation.DescriptorImpl toolDescriptor =
+                Jenkins.get().getDescriptorByType(CloudAttackToolInstallation.DescriptorImpl.class);
+        CloudAttackToolInstallation selected =
+                toolDescriptor == null ? null : toolDescriptor.findInstallation(installationName);
+        if (selected == null) {
+            failClosed(
+                    listener,
+                    "installation=unavailable",
+                    "The selected CloudAttack installation is unavailable. Ask a Jenkins administrator to configure it.");
+            return;
+        }
+
+        CloudAttackToolInstallation nodeInstallation = selected.forNode(node, listener);
+        EngineInstallation installation = nodeInstallation.toEngineInstallation();
+        EngineCommand command =
+                EngineCommand.scan(parsedType, WorkspaceRelativePath.of(inputPath), EngineOutputFormat.JSON);
+        EngineExecutionResult result = new LauncherEngineExecutor()
+                .execute(
+                        installation,
+                        command,
+                        run,
+                        workspace,
+                        launcher,
+                        Duration.ofSeconds(installation.timeoutSeconds()),
+                        MAX_VERSION_OUTPUT_BYTES,
+                        listener);
+        switch (result.status()) {
+            case COMPLETED -> {
+                listener.getLogger()
+                        .printf(
+                                "CloudAttack execution=completed engineVersion=%s analysis=%s findings=%d policyMode=%s gateDecision=%s exitCode=%d%n",
+                                result.engineVersion(),
+                                result.analysisStatus(),
+                                result.findingCount(),
+                                result.gateMode(),
+                                result.gateDecision(),
+                                result.exitCode());
+            }
+            case GATE_BLOCKED -> {
+                listener.getLogger()
+                        .printf(
+                                "CloudAttack execution=completed analysis=%s findings=%d policyMode=%s gateDecision=blocked exitCode=%d%n",
+                                result.analysisStatus(), result.findingCount(), result.gateMode(), result.exitCode());
+                failClosed(listener, "gate=blocked", "CloudAttack security gate blocked the build.");
+            }
+            case INCOMPLETE_ANALYSIS -> {
+                listener.getLogger()
+                        .printf(
+                                "CloudAttack execution=incomplete analysis=%s findings=%d policyMode=%s gateDecision=%s exitCode=%d%n",
+                                result.analysisStatus(),
+                                result.findingCount(),
+                                result.gateMode(),
+                                result.gateDecision(),
+                                result.exitCode());
+                failClosed(
+                        listener,
+                        "analysis=incomplete",
+                        "CloudAttack analysis was incomplete; the build is failing closed.");
+            }
+            case TIMED_OUT -> {
+                listener.getLogger().println("CloudAttack execution=timeout; the agent process was terminated.");
+                failClosed(
+                        listener, "execution=timeout", "CloudAttack scan timed out; no successful scan was recorded.");
+            }
+            case EXECUTION_ERROR -> {
+                listener.getLogger()
+                        .printf(
+                                "CloudAttack execution=error exitCode=%d; no successful scan was recorded.%n",
+                                result.exitCode());
+                failClosed(
+                        listener,
+                        "execution=error",
+                        "CloudAttack scan failed. Verify the trusted engine installation, input file, and scanner output.");
+            }
+        }
     }
 
-    private void failClosed(TaskListener listener) throws AbortException {
-        listener.getLogger()
-                .println(
-                        "CloudAttack CAJ1 foundation: engine execution is unavailable; no security scan was performed.");
-        throw new AbortException(
-                "CloudAttack scan unavailable. The build is failing closed; no security scan was performed.");
+    private static String trimToNull(String value) {
+        return value == null || value.isBlank() ? null : value.trim();
+    }
+
+    private static void failClosed(TaskListener listener, String status, String message) throws AbortException {
+        listener.getLogger().println("CloudAttack " + status + "; no successful security scan was recorded.");
+        throw new AbortException(message);
     }
 
     @Extension
@@ -58,7 +176,49 @@ public final class CloudAttackBuilder extends Builder implements SimpleBuildStep
 
         @Override
         public String getDisplayName() {
-            return "CloudAttack Security (foundation only)";
+            return "CloudAttack Security";
+        }
+
+        public ListBoxModel doFillInstallationNameItems() {
+            Jenkins.get().checkPermission(Jenkins.READ);
+            ListBoxModel items = new ListBoxModel();
+            items.add("Select an administrator-managed installation", "");
+            CloudAttackToolInstallation.DescriptorImpl descriptor =
+                    Jenkins.get().getDescriptorByType(CloudAttackToolInstallation.DescriptorImpl.class);
+            if (descriptor != null) {
+                for (CloudAttackToolInstallation installation : descriptor.getInstallations()) {
+                    items.add(installation.getName(), installation.getName());
+                }
+            }
+            return items;
+        }
+
+        public ListBoxModel doFillInputTypeItems() {
+            Jenkins.get().checkPermission(Jenkins.READ);
+            ListBoxModel items = new ListBoxModel();
+            items.add("AWS IAM policy JSON", EngineCommand.InputType.IAM_JSON.name());
+            items.add("Terraform plan JSON", EngineCommand.InputType.TERRAFORM_PLAN_JSON.name());
+            return items;
+        }
+
+        public FormValidation doCheckInstallationName(@QueryParameter String value) {
+            Jenkins.get().checkPermission(Jenkins.READ);
+            CloudAttackToolInstallation.DescriptorImpl descriptor =
+                    Jenkins.get().getDescriptorByType(CloudAttackToolInstallation.DescriptorImpl.class);
+            if (descriptor == null || descriptor.findInstallation(value) == null) {
+                return FormValidation.error("Select an administrator-managed CloudAttack installation.");
+            }
+            return FormValidation.ok();
+        }
+
+        public FormValidation doCheckInputType(@QueryParameter String value) {
+            Jenkins.get().checkPermission(Jenkins.READ);
+            try {
+                EngineCommand.InputType.valueOf(value);
+                return FormValidation.ok();
+            } catch (RuntimeException e) {
+                return FormValidation.error("Select AWS IAM policy JSON or Terraform plan JSON.");
+            }
         }
 
         public FormValidation doCheckInputPath(@QueryParameter String value) {

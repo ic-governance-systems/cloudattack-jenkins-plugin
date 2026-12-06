@@ -12,7 +12,13 @@ permissions:
 
 jobs:
   verify:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+          - windows-latest
+    runs-on: ${{ matrix.os }}
     permissions:
       contents: read
     steps:
@@ -29,11 +35,15 @@ jobs:
       - name: Verify, test, run static checks, and package HPI
         run: mvn -B clean verify
 
+      - name: Report Surefire results and require executor tests to run
+        if: always()
+        run: python .github/scripts/report-surefire.py target/surefire-reports
+
       - name: Upload test reports and HPI
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: cloudattack-jenkins-build
+          name: cloudattack-jenkins-build-${{ matrix.os }}
           path: |
             target/surefire-reports/**
             target/failsafe-reports/**

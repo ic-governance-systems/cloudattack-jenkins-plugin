@@ -1,0 +1,82 @@
+#!/usr/bin/env python3
+"""Summarize Surefire results and require all executor integration tests to execute."""
+
+import os
+import re
+import sys
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+
+def main() -> int:
+    report_dir = Path(sys.argv[1])
+    files = sorted(report_dir.glob("TEST-*.xml")) if report_dir.is_dir() else []
+    if not files:
+        print(f"No Surefire XML reports found in {report_dir}", file=sys.stderr)
+        return 1
+
+    tests = failures = errors = skipped = 0
+    executor_tests = executor_skipped = 0
+    skipped_cases: list[tuple[str, str]] = []
+
+    for report in files:
+        root = ET.parse(report).getroot()
+        suites = [root] if root.tag == "testsuite" else list(root.iter("testsuite"))
+        for suite in suites:
+            suite_name = suite.attrib.get("name", "unknown")
+            suite_tests = int(suite.attrib.get("tests", "0"))
+            suite_failures = int(suite.attrib.get("failures", "0"))
+            suite_errors = int(suite.attrib.get("errors", "0"))
+            suite_skipped = int(suite.attrib.get("skipped", "0"))
+            tests += suite_tests
+            failures += suite_failures
+            errors += suite_errors
+            skipped += suite_skipped
+            if suite_name.endswith(".LauncherEngineExecutorTest"):
+                executor_tests += suite_tests
+                executor_skipped += suite_skipped
+
+            for case in suite.findall("testcase"):
+                skipped_element = case.find("skipped")
+                if skipped_element is None:
+                    continue
+                detail = skipped_element.attrib.get("message", "") + " " + (skipped_element.text or "")
+                match = re.search(r"Assumption failed: ([^\r\n]+)", detail)
+                reason = match.group(1).strip() if match else "reported skipped by Surefire"
+                skipped_cases.append((f"{suite_name}.{case.attrib.get('name', 'unknown')}", reason))
+
+    passed = tests - failures - errors - skipped
+    result = (
+        f"Surefire: {tests} reported; {passed} passed; {failures} failed; "
+        f"{errors} errors; {skipped} skipped."
+    )
+    print(result)
+    print(f"Executor integration suite: {executor_tests} tests, {executor_skipped} skipped.")
+    if skipped_cases:
+        print("Skipped test cases:")
+        for name, reason in skipped_cases:
+            print(f"- {name}: {reason}")
+
+    summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary_path:
+        with open(summary_path, "a", encoding="utf-8") as summary:
+            summary.write(f"## Jenkins plugin test results\n\n{result}\n\n")
+            summary.write(f"Executor integration suite: {executor_tests} tests, {executor_skipped} skipped.\n")
+            if skipped_cases:
+                summary.write("\nSkipped test cases:\n")
+                summary.writelines(f"- `{name}`: {reason}\n" for name, reason in skipped_cases)
+
+    if failures or errors:
+        print("Surefire reported failures or errors.", file=sys.stderr)
+        return 1
+    if executor_tests != 8 or executor_skipped:
+        print(
+            "Expected all 8 LauncherEngineExecutorTest cases to execute without skips.",
+            file=sys.stderr,
+        )
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

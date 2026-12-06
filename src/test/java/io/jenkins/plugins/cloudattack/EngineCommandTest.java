@@ -14,7 +14,15 @@ class EngineCommandTest {
                 EngineOutputFormat.SARIF);
 
         assertEquals(
-                java.util.List.of("scan", "--terraform-plan", "out/plan.json", "--format", "sarif"),
+                java.util.List.of(
+                        "scan",
+                        "--terraform-plan",
+                        "out/plan.json",
+                        "--format",
+                        "sarif",
+                        "--incomplete-analysis",
+                        "block",
+                        "--redact-sensitive=true"),
                 command.arguments());
     }
 
@@ -22,8 +30,37 @@ class EngineCommandTest {
     void createsStructuredIamArgumentsAndRejectsMutation() {
         EngineCommand command = EngineCommand.scan(
                 EngineCommand.InputType.IAM_JSON, WorkspaceRelativePath.of("iam.json"), EngineOutputFormat.JSON);
-        assertEquals(java.util.List.of("scan", "--input", "iam.json", "--format", "json"), command.arguments());
+        assertEquals(
+                java.util.List.of(
+                        "scan",
+                        "--input",
+                        "iam.json",
+                        "--format",
+                        "json",
+                        "--incomplete-analysis",
+                        "block",
+                        "--redact-sensitive=true"),
+                command.arguments());
         assertThrows(
                 UnsupportedOperationException.class, () -> command.arguments().add("--unsafe"));
+    }
+
+    @Test
+    void addsPluginOwnedSafetyArguments() {
+        EngineCommand command = EngineCommand.scan(
+                EngineCommand.InputType.IAM_JSON,
+                WorkspaceRelativePath.of("policies/iam.json"),
+                EngineOutputFormat.JSON);
+        assertEquals(
+                java.util.List.of(
+                        "scan",
+                        "--input",
+                        "policies/iam.json",
+                        "--format",
+                        "json",
+                        "--incomplete-analysis",
+                        "block",
+                        "--redact-sensitive=true"),
+                command.arguments());
     }
 }

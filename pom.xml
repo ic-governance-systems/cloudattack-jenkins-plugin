@@ -12,14 +12,8 @@
   <version>0.1.0-SNAPSHOT</version>
   <packaging>hpi</packaging>
   <name>CloudAttack Security</name>
-  <description>Native Jenkins foundation for CloudAttack Community. Engine execution is not included in this milestone.</description>
+  <description>Native Jenkins integration for administrator-managed CloudAttack Community scans on build agents.</description>
   <url>https://github.com/ic-governance-systems/cloudattack-jenkins-plugin</url>
-  <scm>
-    <connection>scm:git:https://github.com/ic-governance-systems/cloudattack-jenkins-plugin.git</connection>
-    <developerConnection>scm:git:ssh://git@github.com/ic-governance-systems/cloudattack-jenkins-plugin.git</developerConnection>
-    <url>https://github.com/ic-governance-systems/cloudattack-jenkins-plugin</url>
-    <tag>HEAD</tag>
-  </scm>
   <licenses>
     <license>
       <name>MIT License</name>
@@ -33,6 +27,12 @@
       <organization>IC Governance Systems Ltd</organization>
     </developer>
   </developers>
+  <scm>
+    <connection>scm:git:https://github.com/ic-governance-systems/cloudattack-jenkins-plugin.git</connection>
+    <developerConnection>scm:git:ssh://git@github.com/ic-governance-systems/cloudattack-jenkins-plugin.git</developerConnection>
+    <tag>HEAD</tag>
+    <url>https://github.com/ic-governance-systems/cloudattack-jenkins-plugin</url>
+  </scm>
   <properties>
     <jenkins.version>2.568.3</jenkins.version>
     <java.level>21</java.level>
