@@ -1,8 +1,8 @@
 # CloudAttack Security for Jenkins
 
-CloudAttack Security is a native Java Jenkins plugin for the separately distributed CloudAttack Community scanner. The plugin has a native Freestyle build step and uses Jenkins `SimpleBuildStep` APIs, with the proposed `cloudAttack` symbol annotated for future Pipeline use. Pipeline invocation has not been qualified. Its CAJ2 implementation supports administrator-managed v1.1.0 engine installations and agent-side scans of workspace-relative AWS IAM policy JSON or Terraform plan JSON.
+CloudAttack Security is a native Java Jenkins plugin for the separately distributed CloudAttack Community scanner. The plugin has a native Freestyle build step and uses Jenkins `SimpleBuildStep` APIs, with the proposed `cloudAttack` symbol annotated for future Pipeline use. Pipeline invocation has not been qualified. Its CAJ2 implementation supports administrator-managed v1.1.0 engine installations and agent-side scans of workspace-relative AWS IAM role inventory JSON or Terraform plan JSON.
 
-CAJ2 implementation is present but not qualified as complete: a verified v1.1.0 executable was not supplied for real scans, and the current sandbox could not complete Maven test compilation. The fixture tests are not a substitute for the engine. See `docs/roadmap.md` and `docs/engine-integration.md` for evidence and remaining requirements.
+The IAM input is a role inventory object containing a top-level `RoleDetailList` or `Roles` array, such as AWS IAM `get-account-authorization-details` output. A standalone IAM policy document is unsupported and returns an input error. See [`examples/README.md`](examples/README.md) for ready-to-use IAM, Terraform, and incomplete-analysis examples, plus the current qualification status.
 
 ## Compatibility
 
@@ -30,7 +30,7 @@ The installable HPI is written to `target/cloudattack.hpi`. CI runs verification
 
 1. A Jenkins administrator provisions and verifies the v1.1.0 executable on eligible agents.
 2. Under **Manage Jenkins > Tools**, add a **CloudAttack Community CLI** installation with name, agent executable path, expected version `1.1.0`, verified SHA-256 and timeout.
-3. A Freestyle job selects that installation, one supported input type and a workspace-relative input path.
+3. A Freestyle job selects that installation, **AWS IAM role inventory JSON** or **Terraform plan JSON**, and a workspace-relative input path. IAM input must contain `RoleDetailList` or `Roles`; a standalone IAM policy JSON document is rejected.
 4. The plugin rejects controller execution, checks the input and executable identity on the agent, then invokes the CLI through Jenkins `Launcher` with fixed structured arguments.
 5. JSON output is captured and validated within a 16 MiB limit. Console output contains only sanitized status fields. Errors, gate blocks, timeouts and incomplete analysis fail the build.
 

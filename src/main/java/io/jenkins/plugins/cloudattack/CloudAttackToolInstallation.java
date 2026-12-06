@@ -5,11 +5,13 @@ import hudson.model.Descriptor;
 import hudson.model.Node;
 import hudson.model.TaskListener;
 import hudson.slaves.NodeSpecific;
+import hudson.tools.InstallSourceProperty;
 import hudson.tools.ToolDescriptor;
 import hudson.tools.ToolInstallation;
 import hudson.util.FormValidation;
 import java.io.File;
 import java.io.IOException;
+import java.util.List;
 import java.util.Objects;
 import jenkins.model.Jenkins;
 import net.sf.json.JSONObject;
@@ -50,8 +52,19 @@ public final class CloudAttackToolInstallation extends ToolInstallation
         return timeoutSeconds;
     }
 
+    public boolean hasAutomaticInstallers() {
+        return getProperties().stream()
+                .filter(InstallSourceProperty.class::isInstance)
+                .map(InstallSourceProperty.class::cast)
+                .anyMatch(property -> !property.installers.isEmpty());
+    }
+
     @Override
     public CloudAttackToolInstallation forNode(Node node, TaskListener log) throws IOException, InterruptedException {
+        if (hasAutomaticInstallers()) {
+            throw new IllegalStateException(
+                    "Automatic CloudAttack installation is unsupported; provision the CLI manually.");
+        }
         return new CloudAttackToolInstallation(
                 getName(), translateFor(node, log), expectedVersion, expectedSha256, timeoutSeconds);
     }
@@ -124,6 +137,17 @@ public final class CloudAttackToolInstallation extends ToolInstallation
         @Override
         public String getDisplayName() {
             return "CloudAttack Community CLI";
+        }
+
+        /** CloudAttack binaries are provisioned by administrators on agents; Jenkins must never install them. */
+        @Override
+        public List<? extends hudson.tools.ToolInstaller> getDefaultInstallers() {
+            return List.of();
+        }
+
+        @Override
+        public List<hudson.tools.ToolPropertyDescriptor> getPropertyDescriptors() {
+            return List.of();
         }
 
         public CloudAttackToolInstallation findInstallation(String name) {

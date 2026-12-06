@@ -18,8 +18,10 @@ Commands:
 
 A scan accepts exactly one input:
 
-- --input <file>: supported AWS IAM JSON role data.
+- --input <file>: AWS IAM role inventory JSON. The top-level JSON object must contain a `RoleDetailList` or `Roles` array. This is the role-inventory shape returned by AWS IAM account-authorization-details output. A standalone IAM policy document is unsupported and produces `unsupported IAM input: expected RoleDetailList or Roles`.
 - --terraform-plan <file>: Terraform plan JSON produced by terraform show -json.
+
+See [`../examples/README.md`](../examples/README.md) for working input examples. The `IAM_JSON` choice in Jenkins is labelled **AWS IAM role inventory JSON** to make this input contract clear.
 
 Terraform plan analysis covers the documented IAM roles, inline role policies, managed IAM policies, role-policy attachments and policy attachments subset. The engine does not parse HCL, execute Terraform, query a live cloud, calculate effective permissions, or prove exploitability.
 
@@ -70,7 +72,7 @@ The adapter validates JSON schema `1.2`, tool name `cloudattack`, edition `commu
 
 CAJ2 fixtures exercise these semantics but are not CloudAttack Community. Linux tests retain the existing agent-side executable fixture. Windows tests package the same Java-only synthetic fixture into a native app image with the agent JDK's `jpackage`; production execution still goes directly through Jenkins `Launcher` and does not invoke a shell. CI requires all eight executor tests to run with zero skips on both operating systems. These fixtures prove the adapter contract only; they are not engine validation.
 
-No owner-approved v1.1.0 executable was supplied in this environment, so real synthetic IAM and Terraform scans, release checksum/provenance verification, and actual engine qualification remain incomplete. Obtain the Windows AMD64 executable through the approved owner-controlled process, verify its published checksum and available provenance, provision it in a protected agent directory, then run the documented least-privilege IAM, excessive IAM, Terraform plan, malformed-input, and incomplete-analysis cases before recording real-engine qualification.
+The owner reports that CloudAttack Community v1.1.0 provenance was verified and supplied actual Windows-agent results for restricted and insecure IAM inventories, controller rejection, and unsupported standalone policy input. The recorded evidence and its source are in [`roadmap.md`](roadmap.md). The Terraform-plan and incomplete-analysis Jenkins acceptance cases remain to be run against the same owner-verified v1.1.0 installation; exact job configuration and fixture provenance are in [`../examples/README.md`](../examples/README.md). The engine repository remains read-only and is not included in this plugin.
 
 The engine automatically discovers `.cloudattack.yml` and supports explicit `--config`. This initial plugin does not surface trusted policy selection; jobs may therefore be influenced by discovered workspace policy. CAJ3 must define administrator-controlled policy, baseline/exception trust, gate mode, severity and incomplete-analysis settings. The plugin currently always requests JSON, redaction and `--incomplete-analysis block`; it does not claim zero findings or a passed gate without a validated report.
 

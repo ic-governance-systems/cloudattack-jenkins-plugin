@@ -26,7 +26,7 @@ The Windows executor tests use a Java-only synthetic scanner packaged as a nativ
 
 ## Windows local Jenkins and agent demonstration
 
-The earlier owner-provided CAJ1 demonstration is accepted and should not be repeated. A real CAJ2 engine scan still requires the owner-approved v1.1.0 executable described below. Functional testing with an agent on the same laptop is not production isolation.
+The earlier owner-provided CAJ1 demonstration and the four successful/expected CAJ2 runtime cases are accepted and should not be repeated. The owner reports the v1.1.0 executable provenance was verified and it ran on `cloudattack-agent-01`. Exact instructions for the remaining Terraform and incomplete-analysis checks are in [`../examples/README.md`](../examples/README.md). Functional testing with an agent on the same laptop is not production isolation.
 
 1. Use a separate checkout and a new temporary Jenkins home. In PowerShell from the plugin checkout, start the HPI development controller on loopback:
 
@@ -48,7 +48,7 @@ The earlier owner-provided CAJ1 demonstration is accepted and should not be repe
    ```
 
    Paste the node secret only in that private local terminal. Do not save it in the repository, a job, console output, screenshot, or recording. The controller and agent must remain local for this demonstration.
-4. Obtain the official Windows AMD64 CloudAttack Community v1.1.0 release package through the owner-controlled process. Verify the published SHA-256 and review available provenance/build identity before execution. No approved executable is present in this development environment; do not substitute a fixture or an unverified download.
+4. For a new isolated environment, obtain the official Windows AMD64 CloudAttack Community v1.1.0 release package through the owner-controlled process. Verify the published SHA-256 and review available provenance/build identity before execution. The owner reports this was completed for the accepted runtime demonstration; do not substitute a fixture or an unverified download.
 5. Stage the verified `cloudattack.exe` in a non-workspace administrator-controlled directory on the agent, for example `C:\ProgramData\CloudAttack\1.1.0\cloudattack.exe`. From a private PowerShell window, verify the release digest and version:
 
    ```powershell
@@ -62,11 +62,11 @@ The earlier owner-provided CAJ1 demonstration is accepted and should not be repe
 
    Keep the executable directory writable only by administrators; the agent service account needs read/execute access. The executable SHA is an identity check, not protection from an actor who can replace both the binary and its trusted directory contents.
 6. In **Manage Jenkins > Tools > CloudAttack Community CLI**, add an installation such as `community-v1.1.0`, with the literal agent executable path, expected version `1.1.0`, verified SHA-256, and timeout. Use **Node Tool Locations** only if that agent needs a different administrator-managed path.
-7. Create a Freestyle job restricted to the separate agent. Add **CloudAttack Security**, select the administrator installation, choose AWS IAM policy JSON or Terraform plan JSON, and enter only a workspace-relative input. Use synthetic IAM data or a Terraform plan JSON generated from synthetic infrastructure. Do not use cloud credentials, customer data, or real plans.
+7. Create a Freestyle job restricted to the separate agent. Add **CloudAttack Security**, select the administrator installation, choose AWS IAM role inventory JSON or Terraform plan JSON, and enter only a workspace-relative input. IAM input must contain a top-level `RoleDetailList` or `Roles` array; standalone IAM policy documents are unsupported. Use synthetic IAM data or a Terraform plan JSON generated from synthetic infrastructure. Do not use cloud credentials, customer data, or real plans.
 8. Review the sanitized build result: execution, engine version, analysis completeness, finding count, gate decision, and exit code. Do not print or archive raw inputs or full reports. Confirm malformed input, checksum/version mismatch, incomplete analysis, blocked gate, and timeout fail the build. A successful result must have a valid complete report and passed gate.
 9. Stop the agent, then stop the HPI controller with Ctrl+C. Keep the temporary Jenkins home, node secret, agent work directory, and synthetic inputs out of Git.
 
-No real v1.1.0 scan or owner live demonstration has occurred in this environment. These commands are owner instructions, not observed qualification.
+No real v1.1.0 scan was executed in this Codex environment. The real scanner outcomes recorded in `docs/roadmap.md` are owner-supplied evidence, not independently reproduced here. The only CAJ2 tests still required by this closeout are the Terraform-plan and incomplete-analysis Jenkins checks in `examples/README.md`, plus hosted Linux and Windows CI for the corrected commit.
 
 ## CAJ1 closeout evidence
 
@@ -86,9 +86,9 @@ The current CAJ2 source also compiled its 10 production Java files and packaged 
 
 On Windows 11 AMD64 with Java 21.0.13.1 and Maven 3.9.9, `mvn -B clean verify` completed successfully from a clean target directory. Surefire reported 24 tests: 23 passed, 0 failed, 0 errors and 1 skipped. The eight `LauncherEngineExecutorTest` cases all ran on the Jenkins Test Harness agent with no skips. `InjectedTest.testProperties(URL)[1]` was the sole skipped test because Jenkins reported `No properties file found - skipping test`. SpotBugs reported zero findings; Spotless passed; HPI packaging passed.
 
-Windows executor fixtures are synthetic Java programs packaged by the agent JDK's `jpackage` as a native test app image; Linux executor fixtures retain the existing shell-script test fixture. The fixture tests cover valid IAM/Terraform invocation, gate block, scanner error, unexpected exit, invalid identity, timeout, cancellation, unsafe input and excessive output. They exercise the production `Launcher` adapter but do not run CloudAttack Community. Hosted CI is configured to require all eight executor tests on both Linux and Windows; no hosted run has occurred because changes have not been pushed.
+Windows executor fixtures are synthetic Java programs packaged by the agent JDK's `jpackage` as a native test app image; Linux executor fixtures retain the existing shell-script test fixture. The fixture tests cover valid IAM/Terraform invocation, gate block, scanner error, unexpected exit, invalid identity, timeout, cancellation, unsafe input and excessive output. They exercise the production `Launcher` adapter but do not run CloudAttack Community. Hosted CI is configured to require all eight executor tests on both Linux and Windows; no hosted run has occurred for the corrected UI commit because it has not been pushed.
 
-The verified HPI inspection found plugin ID `cloudattack`, version `0.1.0-SNAPSHOT`, minimum Jenkins `2.568.3`, MIT plugin metadata, and the declared Jenkins dependency `structs:362.va_b_695ef4fdf9`. The embedded plugin JAR contains its license/notice and Jelly resources. The HPI and embedded JAR contain no CloudAttack executable or engine source. This local verification does not include a real engine scan or an owner live Jenkins demonstration; those remain CAJ2 gates.
+The verified HPI inspection found plugin ID `cloudattack`, version `0.1.0-SNAPSHOT`, minimum Jenkins `2.568.3`, MIT plugin metadata, and the declared Jenkins dependency `structs:362.va_b_695ef4fdf9`. The embedded plugin JAR contains its license/notice and Jelly resources. The HPI and embedded JAR contain no CloudAttack executable or engine source. The owner supplied actual scanner evidence separately; the remaining engine checks and hosted CI are listed in `docs/roadmap.md`.
 
 ## Recorded development environment
 

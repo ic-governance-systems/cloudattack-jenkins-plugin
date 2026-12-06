@@ -89,6 +89,13 @@ public final class CloudAttackBuilder extends Builder implements SimpleBuildStep
                     "The selected CloudAttack installation is unavailable. Ask a Jenkins administrator to configure it.");
             return;
         }
+        if (selected.hasAutomaticInstallers()) {
+            failClosed(
+                    listener,
+                    "installation=automatic-provisioning-rejected",
+                    "Automatic CloudAttack installation is unsupported. Provision the executable manually on the build agent.");
+            return;
+        }
 
         CloudAttackToolInstallation nodeInstallation = selected.forNode(node, listener);
         EngineInstallation installation = nodeInstallation.toEngineInstallation();
@@ -196,7 +203,7 @@ public final class CloudAttackBuilder extends Builder implements SimpleBuildStep
         public ListBoxModel doFillInputTypeItems() {
             Jenkins.get().checkPermission(Jenkins.READ);
             ListBoxModel items = new ListBoxModel();
-            items.add("AWS IAM policy JSON", EngineCommand.InputType.IAM_JSON.name());
+            items.add("AWS IAM role inventory JSON", EngineCommand.InputType.IAM_JSON.name());
             items.add("Terraform plan JSON", EngineCommand.InputType.TERRAFORM_PLAN_JSON.name());
             return items;
         }
@@ -217,7 +224,7 @@ public final class CloudAttackBuilder extends Builder implements SimpleBuildStep
                 EngineCommand.InputType.valueOf(value);
                 return FormValidation.ok();
             } catch (RuntimeException e) {
-                return FormValidation.error("Select AWS IAM policy JSON or Terraform plan JSON.");
+                return FormValidation.error("Select AWS IAM role inventory JSON or Terraform plan JSON.");
             }
         }
 

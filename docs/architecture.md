@@ -26,4 +26,4 @@ Production dependencies remain limited to Jenkins APIs and `structs` for the Pip
 
 ## Qualification boundary
 
-The implementation has deterministic synthetic fixtures for its command/process/report contract. CAJ2 is not qualified until the trusted v1.1.0 release executable is supplied and verified, real synthetic-input scans are run, Jenkins Test Harness verification passes on an actual test agent, and supported agent platforms are qualified. See `docs/roadmap.md` for status.
+The implementation has deterministic synthetic fixtures for its command/process/report contract. The owner has supplied real v1.1.0 Windows-agent evidence for four cases. CAJ2 remains incomplete pending the two remaining real-engine Jenkins checks and hosted Linux/Windows CI on the corrected commit; this does not qualify other agent platforms. See `docs/roadmap.md` for status.
