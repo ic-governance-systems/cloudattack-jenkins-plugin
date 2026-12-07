@@ -18,9 +18,12 @@ jobs:
         os:
           - ubuntu-latest
           - windows-latest
+        include:
+          - os: ubuntu-latest
+            test_engine_suffix: ''
+          - os: windows-latest
+            test_engine_suffix: '.exe'
     runs-on: ${{ matrix.os }}
-    env:
-      CLOUDATTACK_TEST_ENGINE: ${{ runner.temp }}/cloudattack-community-v1.1.0${{ runner.os == 'Windows' && '.exe' || '' }}
     permissions:
       contents: read
     steps:
@@ -31,7 +34,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ic-governance-systems/cloudattack-community
-          ref: 9586aa2f8de4384cd915946ffe42acc2bffae3ff
+          ref: 5862f5a61ca865170a2fca8566a32d114ba90e97
           path: target/cloudattack-community-v1.1.0
           persist-credentials: false
 
@@ -48,17 +51,31 @@ jobs:
           java-version: '21'
           cache: maven
 
-      - name: Build the v1.1.0 CLI for real-engine integration testing
+      - name: Build the v1.1.0 CLI for real-engine integration testing (Linux)
+        if: matrix.os == 'ubuntu-latest'
         working-directory: target/cloudattack-community-v1.1.0
-        shell: ${{ runner.os == 'Windows' && 'pwsh' || 'bash' }}
+        shell: bash
+        env:
+          CLOUDATTACK_TEST_ENGINE: ${{ runner.temp }}/cloudattack-community-v1.1.0
         run: >-
           go build -trimpath
-          -ldflags "-X=cloudattack-community/internal/version.Current=1.1.0
-          -X=cloudattack-community/internal/version.Revision=9586aa2f8de4384cd915946ffe42acc2bffae3ff
-          -X=cloudattack-community/internal/version.BuildDate=integration-test"
-          -o "${{ env.CLOUDATTACK_TEST_ENGINE }}" ./cmd/cloudattack
+          -ldflags "-X=cloudattack-community/internal/version.Current=1.1.0 -X=cloudattack-community/internal/version.Revision=5862f5a61ca865170a2fca8566a32d114ba90e97 -X=cloudattack-community/internal/version.BuildDate=integration-test"
+          -o "$CLOUDATTACK_TEST_ENGINE" ./cmd/cloudattack
+
+      - name: Build the v1.1.0 CLI for real-engine integration testing (Windows)
+        if: matrix.os == 'windows-latest'
+        working-directory: target/cloudattack-community-v1.1.0
+        shell: pwsh
+        env:
+          CLOUDATTACK_TEST_ENGINE: ${{ runner.temp }}/cloudattack-community-v1.1.0.exe
+        run: >-
+          go build -trimpath
+          -ldflags "-X=cloudattack-community/internal/version.Current=1.1.0 -X=cloudattack-community/internal/version.Revision=5862f5a61ca865170a2fca8566a32d114ba90e97 -X=cloudattack-community/internal/version.BuildDate=integration-test"
+          -o "$env:CLOUDATTACK_TEST_ENGINE" ./cmd/cloudattack
 
       - name: Verify, test, run static checks, and package HPI
+        env:
+          CLOUDATTACK_TEST_ENGINE: ${{ runner.temp }}/cloudattack-community-v1.1.0${{ matrix.test_engine_suffix }}
         run: mvn -B clean verify "-Dcloudattack.test.engine=${{ env.CLOUDATTACK_TEST_ENGINE }}"
 
       - name: Report Surefire results and require executor tests to run
