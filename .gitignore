@@ -1,4 +1,5 @@
 /target/
+/.ci-engine/
 /work/
 /jenkins-home/
 /JENKINS_HOME/

@@ -35,13 +35,13 @@ jobs:
         with:
           repository: ic-governance-systems/cloudattack-community
           ref: 5862f5a61ca865170a2fca8566a32d114ba90e97
-          path: target/cloudattack-community-v1.1.0
+          path: .ci-engine/cloudattack-community-v1.1.0
           persist-credentials: false
 
       - name: Set up Go from the pinned engine source
         uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
-          go-version-file: target/cloudattack-community-v1.1.0/go.mod
+          go-version-file: .ci-engine/cloudattack-community-v1.1.0/go.mod
           cache: false
 
       - name: Set up Java 21
@@ -50,10 +50,14 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: maven
+          # Invalidate the previous Maven cache for this workflow correction so both OS jobs qualify from a fresh cache.
+          cache-dependency-path: |
+            pom.xml
+            .github/workflows/ci.yml
 
       - name: Build the v1.1.0 CLI for real-engine integration testing (Linux)
         if: matrix.os == 'ubuntu-latest'
-        working-directory: target/cloudattack-community-v1.1.0
+        working-directory: .ci-engine/cloudattack-community-v1.1.0
         shell: bash
         env:
           CLOUDATTACK_TEST_ENGINE: ${{ runner.temp }}/cloudattack-community-v1.1.0
@@ -64,7 +68,7 @@ jobs:
 
       - name: Build the v1.1.0 CLI for real-engine integration testing (Windows)
         if: matrix.os == 'windows-latest'
-        working-directory: target/cloudattack-community-v1.1.0
+        working-directory: .ci-engine/cloudattack-community-v1.1.0
         shell: pwsh
         env:
           CLOUDATTACK_TEST_ENGINE: ${{ runner.temp }}/cloudattack-community-v1.1.0.exe
@@ -74,12 +78,15 @@ jobs:
           -o "$env:CLOUDATTACK_TEST_ENGINE" ./cmd/cloudattack
 
       - name: Verify, test, run static checks, and package HPI
+        id: verify
         env:
           CLOUDATTACK_TEST_ENGINE: ${{ runner.temp }}/cloudattack-community-v1.1.0${{ matrix.test_engine_suffix }}
         run: mvn -B clean verify "-Dcloudattack.test.engine=${{ env.CLOUDATTACK_TEST_ENGINE }}"
 
       - name: Report Surefire results and require executor tests to run
         if: always()
+        env:
+          MAVEN_VERIFY_OUTCOME: ${{ steps.verify.outcome }}
         run: python .github/scripts/report-surefire.py target/surefire-reports
 
       - name: Upload test reports and HPI

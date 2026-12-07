@@ -12,7 +12,22 @@ def main() -> int:
     report_dir = Path(sys.argv[1])
     files = sorted(report_dir.glob("TEST-*.xml")) if report_dir.is_dir() else []
     if not files:
-        print(f"No Surefire XML reports found in {report_dir}", file=sys.stderr)
+        maven_outcome = os.environ.get("MAVEN_VERIFY_OUTCOME", "unknown")
+        if maven_outcome == "failure":
+            message = (
+                "Maven clean verify failed before Surefire produced XML reports; "
+                "tests have no reportable results, so this is a Maven/build-phase failure, "
+                "not a reported test assertion failure."
+            )
+        elif maven_outcome == "success":
+            message = "Maven clean verify succeeded but produced no Surefire XML reports; failing closed."
+        else:
+            message = f"Maven outcome={maven_outcome}; no Surefire XML reports found in {report_dir}."
+        print(message, file=sys.stderr)
+        summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+        if summary_path:
+            with open(summary_path, "a", encoding="utf-8") as summary:
+                summary.write(f"## Jenkins plugin test results\n\n{message}\n")
         return 1
 
     tests = failures = errors = skipped = 0
