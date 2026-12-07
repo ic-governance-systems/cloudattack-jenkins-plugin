@@ -74,6 +74,10 @@ class CloudAttackBuilderTest {
         j.assertLogContains("execution=controller-rejected", build);
         j.assertLogContains("CloudAttack scans must run on a build agent", build);
         assertFalse(build.getLog().contains("execution=completed"));
+        assertNotNull(build.getAction(CloudAttackRunAction.class));
+        assertEquals(
+                "NOT_RUN",
+                build.getAction(CloudAttackRunAction.class).getScans().get(0).getStatus());
     }
 
     @Test

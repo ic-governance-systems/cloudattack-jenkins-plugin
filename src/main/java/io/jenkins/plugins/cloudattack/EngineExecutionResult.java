@@ -1,6 +1,6 @@
 package io.jenkins.plugins.cloudattack;
 
-/** Sanitized result metadata; findings and raw scanner output are never retained here. */
+/** Sanitized result metadata and an allowlisted validated report; raw scanner output is never retained. */
 public final class EngineExecutionResult {
     public enum Status {
         COMPLETED,
@@ -19,13 +19,14 @@ public final class EngineExecutionResult {
     private final String gateMode;
     private final String gateDecision;
     private final String diagnosticCode;
+    private final EngineScanReport report;
 
     public EngineExecutionResult(Status status, int exitCode, boolean outputTruncated) {
-        this(status, exitCode, outputTruncated, -1, "", "", "", "", "");
+        this(status, exitCode, outputTruncated, -1, "", "", "", "", "", null);
     }
 
     public EngineExecutionResult(Status status, int exitCode, boolean outputTruncated, String diagnosticCode) {
-        this(status, exitCode, outputTruncated, -1, "", "", "", "", diagnosticCode);
+        this(status, exitCode, outputTruncated, -1, "", "", "", "", diagnosticCode, null);
     }
 
     public EngineExecutionResult(
@@ -46,7 +47,31 @@ public final class EngineExecutionResult {
                 analysisStatus,
                 gateMode,
                 gateDecision,
-                "");
+                "",
+                null);
+    }
+
+    EngineExecutionResult(
+            Status status,
+            int exitCode,
+            boolean outputTruncated,
+            int findingCount,
+            String engineVersion,
+            String analysisStatus,
+            String gateMode,
+            String gateDecision,
+            EngineScanReport report) {
+        this(
+                status,
+                exitCode,
+                outputTruncated,
+                findingCount,
+                engineVersion,
+                analysisStatus,
+                gateMode,
+                gateDecision,
+                "",
+                report);
     }
 
     private EngineExecutionResult(
@@ -58,7 +83,8 @@ public final class EngineExecutionResult {
             String analysisStatus,
             String gateMode,
             String gateDecision,
-            String diagnosticCode) {
+            String diagnosticCode,
+            EngineScanReport report) {
         this.status = status;
         this.exitCode = exitCode;
         this.outputTruncated = outputTruncated;
@@ -68,6 +94,7 @@ public final class EngineExecutionResult {
         this.gateMode = gateMode;
         this.gateDecision = gateDecision;
         this.diagnosticCode = diagnosticCode == null ? "" : diagnosticCode;
+        this.report = report;
     }
 
     public Status status() {
@@ -106,5 +133,10 @@ public final class EngineExecutionResult {
     /** A fixed, sanitized reason code; raw engine diagnostics are never retained. */
     public String diagnosticCode() {
         return diagnosticCode;
+    }
+
+    /** Validated and allowlisted engine fields; null when no valid report was produced. */
+    EngineScanReport report() {
+        return report;
     }
 }

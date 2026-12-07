@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Summarize Surefire results and require all executor integration tests to execute."""
+"""Summarize Surefire results and require the complete CAJ4 Harness suites to execute."""
 
 import os
 import re
@@ -32,6 +32,7 @@ def main() -> int:
 
     tests = failures = errors = skipped = 0
     executor_tests = executor_skipped = 0
+    reporting_tests = reporting_skipped = 0
     skipped_cases: list[tuple[str, str]] = []
 
     for report in files:
@@ -50,6 +51,9 @@ def main() -> int:
             if suite_name.endswith(".LauncherEngineExecutorTest"):
                 executor_tests += suite_tests
                 executor_skipped += suite_skipped
+            if suite_name.endswith(".CloudAttackReportingHarnessTest"):
+                reporting_tests += suite_tests
+                reporting_skipped += suite_skipped
 
             for case in suite.findall("testcase"):
                 skipped_element = case.find("skipped")
@@ -67,6 +71,7 @@ def main() -> int:
     )
     print(result)
     print(f"Executor integration suite: {executor_tests} tests, {executor_skipped} skipped.")
+    print(f"Reporting Jenkins Harness suite: {reporting_tests} tests, {reporting_skipped} skipped.")
     if skipped_cases:
         print("Skipped test cases:")
         for name, reason in skipped_cases:
@@ -77,6 +82,7 @@ def main() -> int:
         with open(summary_path, "a", encoding="utf-8") as summary:
             summary.write(f"## Jenkins plugin test results\n\n{result}\n\n")
             summary.write(f"Executor integration suite: {executor_tests} tests, {executor_skipped} skipped.\n")
+            summary.write(f"Reporting Jenkins Harness suite: {reporting_tests} tests, {reporting_skipped} skipped.\n")
             if skipped_cases:
                 summary.write("\nSkipped test cases:\n")
                 summary.writelines(f"- `{name}`: {reason}\n" for name, reason in skipped_cases)
@@ -84,9 +90,15 @@ def main() -> int:
     if failures or errors:
         print("Surefire reported failures or errors.", file=sys.stderr)
         return 1
-    if executor_tests != 13 or executor_skipped:
+    if executor_tests != 14 or executor_skipped:
         print(
-            "Expected all 13 LauncherEngineExecutorTest cases, including the real v1.1.0 engine regression, to execute without skips.",
+            "Expected all 14 LauncherEngineExecutorTest cases, including the real v1.1.0 engine regression, to execute without skips.",
+            file=sys.stderr,
+        )
+        return 1
+    if reporting_tests != 3 or reporting_skipped:
+        print(
+            "Expected all 3 CloudAttackReportingHarnessTest cases to execute without skips.",
             file=sys.stderr,
         )
         return 1

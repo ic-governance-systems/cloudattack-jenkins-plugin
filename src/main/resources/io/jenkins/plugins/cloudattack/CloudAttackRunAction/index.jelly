@@ -1,0 +1,131 @@
+<?jelly escape-by-default='true'?>
+<j:jelly xmlns:j="jelly:core" xmlns:st="jelly:stapler" xmlns:l="/lib/layout">
+  <l:layout title="CloudAttack Security">
+    <l:main-panel>
+      <h1>CloudAttack Security</h1>
+      <div class="jenkins-main-content">
+    <j:set var="page" value="${it.dashboard}"/>
+    <div class="jenkins-section">
+      <h2>Build security report</h2>
+      <p>Reports are stored with this build and contain only validated, redacted summary fields.</p>
+      <p>
+        <a class="jenkins-button" href="${page.jsonUrl}">Download redacted JSON</a>
+        <a class="jenkins-button" href="${page.sarifUrl}">Download SARIF 2.1.0</a>
+      </p>
+    </div>
+
+    <j:if test="${page.omittedScanCount gt 0}">
+      <div class="jenkins-alert jenkins-alert-warning" role="status">
+        ${page.omittedScanCount} additional scan record(s) exceeded the per-build report limit and were not retained.
+      </div>
+    </j:if>
+
+    <j:choose>
+      <j:when test="${empty page.scans}">
+        <div class="jenkins-alert jenkins-alert-info" role="status">No CloudAttack scan was performed in this build.</div>
+      </j:when>
+      <j:otherwise>
+        <div class="jenkins-section">
+          <h2>Scans in this build</h2>
+          <ul>
+            <j:forEach var="scan" items="${page.scans}">
+              <li><a href="?scan=${scan.index}">Scan ${scan.index + 1}: ${scan.statusLabel}</a></li>
+            </j:forEach>
+          </ul>
+        </div>
+
+        <j:if test="${page.selected ne null}">
+          <j:set var="scan" value="${page.selected}"/>
+          <div class="jenkins-section">
+            <h2>Scan ${scan.index + 1}: ${scan.statusLabel}</h2>
+            <p>Started: ${scan.startedAt}</p>
+            <j:if test="${not empty scan.finishedAt}"><p>Finished: ${scan.finishedAt}</p></j:if>
+            <p>Input type: ${scan.inputType}</p>
+            <p>Security policy: ${scan.policyName}</p>
+            <j:if test="${not empty scan.engineVersion}"><p>Engine version: ${scan.engineVersion}</p></j:if>
+            <j:if test="${not empty scan.analysisStatus}"><p>Analysis completeness: ${scan.analysisStatus}</p></j:if>
+            <j:if test="${not empty scan.gateDecision}"><p>Gate decision: ${scan.gateDecision}</p></j:if>
+            <j:if test="${not empty scan.gateMode}"><p>Gate mode: ${scan.gateMode}; minimum blocking severity: ${scan.minimumSeverity}</p></j:if>
+            <j:if test="${not empty scan.diagnosticCode}"><p>Sanitized diagnostic: ${scan.diagnosticCode}</p></j:if>
+            <j:if test="${scan.isCompleteAssessment()}">
+              <h3>Security overview</h3>
+              <p>${scan.severityLabel}</p>
+              <p>Among retained finding details: existing: ${scan.existingCount}; introduced: ${scan.newCount}; changed: ${scan.changedCount}; excepted: ${scan.exceptedCount}; blocking: ${scan.blockingCount}</p>
+              <j:if test="${scan.findingCount eq 0}"><p role="status">Complete analysis found no security findings.</p></j:if>
+            </j:if>
+
+            <j:if test="${scan.omittedFindingCount gt 0}">
+              <div class="jenkins-alert jenkins-alert-warning" role="status">
+                ${scan.omittedFindingCount} findings are not included because this report reached the safe storage limit.
+              </div>
+            </j:if>
+
+            <j:if test="${not empty scan.findings}">
+              <h3>Findings</h3>
+              <form method="get" class="jenkins-form">
+                <input type="hidden" name="scan" value="${page.selectedIndex}"/>
+                <div class="jenkins-form-item">
+                  <label class="jenkins-form-label" for="severity-filter">Severity</label>
+                  <select id="severity-filter" class="jenkins-form-input" name="severity">
+                    <option value=""><j:if test="${empty page.severity}"><j:attribute name="selected">selected</j:attribute></j:if>All severities</option>
+                    <option value="CRITICAL"><j:if test="${page.severity eq 'CRITICAL'}"><j:attribute name="selected">selected</j:attribute></j:if>Critical</option>
+                    <option value="HIGH"><j:if test="${page.severity eq 'HIGH'}"><j:attribute name="selected">selected</j:attribute></j:if>High</option>
+                    <option value="MEDIUM"><j:if test="${page.severity eq 'MEDIUM'}"><j:attribute name="selected">selected</j:attribute></j:if>Medium</option>
+                    <option value="LOW"><j:if test="${page.severity eq 'LOW'}"><j:attribute name="selected">selected</j:attribute></j:if>Low</option>
+                  </select>
+                </div>
+                <div class="jenkins-form-item">
+                  <label class="jenkins-form-label" for="finding-search">Search findings</label>
+                  <input id="finding-search" class="jenkins-form-input" type="search" name="q" maxlength="120" value="${page.query}"/>
+                </div>
+                <button class="jenkins-button jenkins-button--primary" type="submit">Filter findings</button>
+              </form>
+              <table class="jenkins-table">
+                <caption>CloudAttack findings for this scan</caption>
+                <thead>
+                  <tr><th scope="col">Severity</th><th scope="col">Finding</th><th scope="col">Rule ID</th><th scope="col">Change</th><th scope="col">Risk impact</th><th scope="col">Gate</th></tr>
+                </thead>
+                <tbody>
+                  <j:forEach var="finding" items="${page.pageFindings}">
+                    <tr>
+                      <td>${finding.severity}</td>
+                      <td>
+                        <details>
+                          <summary>${finding.title}</summary>
+                          <j:if test="${not empty finding.stableFindingId}"><p>Stable finding ID: ${finding.stableFindingId}</p></j:if>
+                          <j:if test="${not empty finding.remediation}"><p><strong>Remediation:</strong> ${finding.remediation}</p></j:if>
+                        </details>
+                      </td>
+                      <td>${finding.ruleId}</td>
+                      <td>${finding.changeClassification}</td>
+                      <td>${finding.riskImpact}</td>
+                      <td>${finding.gateOutcome}</td>
+                    </tr>
+                  </j:forEach>
+                </tbody>
+              </table>
+              <j:if test="${empty page.pageFindings}">
+                <p role="status">No findings match the selected filters.</p>
+              </j:if>
+              <div class="jenkins-section">
+                <span>Page ${page.page} of ${page.totalPages}</span>
+                <j:if test="${not empty page.previousUrl}"><a class="jenkins-button" rel="prev" href="${page.previousUrl}">Previous</a></j:if>
+                <j:if test="${not empty page.nextUrl}"><a class="jenkins-button" rel="next" href="${page.nextUrl}">Next</a></j:if>
+              </div>
+            </j:if>
+            <j:if test="${empty scan.findings and scan.findingCount gt 0}">
+              <div class="jenkins-alert jenkins-alert-info" role="status">No finding details were retained for this report.</div>
+            </j:if>
+            <j:if test="${not scan.isCompleteAssessment() and scan.status ne 'RUNNING'}">
+              <div class="jenkins-alert jenkins-alert-warning" role="status">
+                This record is not a complete security assessment. Do not interpret missing findings as zero risk.
+              </div>
+            </j:if>
+          </div>
+        </j:if>
+      </j:otherwise>
+    </j:choose>
+      </div>
+    </l:main-panel>
+  </l:layout>
+</j:jelly>

@@ -66,39 +66,62 @@ public final class CloudAttackBuilder extends Builder implements SimpleBuildStep
     public void perform(
             hudson.model.Run<?, ?> run, FilePath workspace, EnvVars env, Launcher launcher, TaskListener listener)
             throws InterruptedException, IOException {
+        CloudAttackRunAction.ScanHandle scan = CloudAttackRunAction.begin(
+                run, policyInstallationName == null ? "Built-in defaults" : policyInstallationName, inputType);
+        if (!scan.isRecorded()) {
+            failClosed(
+                    listener,
+                    "report=scan-limit-reached",
+                    "This build has reached the CloudAttack report limit.",
+                    scan,
+                    "scan-limit-reached");
+        }
         Executor executor = run.getExecutor();
         Computer computer = executor == null ? null : executor.getOwner();
         Node node = computer == null ? null : computer.getNode();
         if (computer == null || computer == Jenkins.get().toComputer() || node == null || node == Jenkins.get()) {
-            failClosed(listener, "execution=controller-rejected", "CloudAttack scans must run on a build agent.");
+            failClosed(
+                    listener,
+                    "execution=controller-rejected",
+                    "CloudAttack scans must run on a build agent.",
+                    scan,
+                    "controller-execution-rejected");
             return;
         }
         if (workspace == null) {
             failClosed(
                     listener,
                     "configuration=workspace-unavailable",
-                    "CloudAttack requires an assigned build workspace.");
+                    "CloudAttack requires an assigned build workspace.",
+                    scan,
+                    "workspace-unavailable");
             return;
         }
         if (installationName == null) {
             failClosed(
                     listener,
                     "configuration=installation-missing",
-                    "CloudAttack trusted CLI installation is not selected. Choose an administrator-managed installation in the job configuration.");
+                    "CloudAttack trusted CLI installation is not selected. Choose an administrator-managed installation in the job configuration.",
+                    scan,
+                    "installation-missing");
             return;
         }
         if (inputType == null) {
             failClosed(
                     listener,
                     "configuration=input-type-missing",
-                    "CloudAttack input type is not selected. Choose a supported input type in the job configuration.");
+                    "CloudAttack input type is not selected. Choose a supported input type in the job configuration.",
+                    scan,
+                    "input-type-missing");
             return;
         }
         if (inputPath == null) {
             failClosed(
                     listener,
                     "configuration=input-path-missing",
-                    "CloudAttack workspace-relative input path is missing. Set the input path in the job configuration.");
+                    "CloudAttack workspace-relative input path is missing. Set the input path in the job configuration.",
+                    scan,
+                    "input-path-missing");
             return;
         }
 
@@ -106,7 +129,12 @@ public final class CloudAttackBuilder extends Builder implements SimpleBuildStep
         try {
             parsedType = EngineCommand.InputType.valueOf(inputType);
         } catch (IllegalArgumentException e) {
-            failClosed(listener, "configuration=invalid-input-type", "CloudAttack input type is not supported.");
+            failClosed(
+                    listener,
+                    "configuration=invalid-input-type",
+                    "CloudAttack input type is not supported.",
+                    scan,
+                    "invalid-input-type");
             return;
         }
 
@@ -118,14 +146,18 @@ public final class CloudAttackBuilder extends Builder implements SimpleBuildStep
             failClosed(
                     listener,
                     "installation=unavailable",
-                    "The selected CloudAttack installation is unavailable. Ask a Jenkins administrator to configure it.");
+                    "The selected CloudAttack installation is unavailable. Ask a Jenkins administrator to configure it.",
+                    scan,
+                    "installation-unavailable");
             return;
         }
         if (selected.hasAutomaticInstallers()) {
             failClosed(
                     listener,
                     "installation=automatic-provisioning-rejected",
-                    "Automatic CloudAttack installation is unsupported. Provision the executable manually on the build agent.");
+                    "Automatic CloudAttack installation is unsupported. Provision the executable manually on the build agent.",
+                    scan,
+                    "automatic-provisioning-rejected");
             return;
         }
 
@@ -139,36 +171,65 @@ public final class CloudAttackBuilder extends Builder implements SimpleBuildStep
                 failClosed(
                         listener,
                         "policy=unavailable",
-                        "The selected CloudAttack policy is unavailable. Ask a Jenkins administrator to configure it.");
+                        "The selected CloudAttack policy is unavailable. Ask a Jenkins administrator to configure it.",
+                        scan,
+                        "policy-unavailable");
                 return;
             }
             if (selectedPolicy.hasAutomaticInstallers()) {
                 failClosed(
                         listener,
                         "policy=automatic-provisioning-rejected",
-                        "Automatic CloudAttack policy installation is unsupported. Provision policy files manually.");
+                        "Automatic CloudAttack policy installation is unsupported. Provision policy files manually.",
+                        scan,
+                        "automatic-policy-provisioning-rejected");
                 return;
             }
             selectedPolicy = selectedPolicy.forNode(node, listener);
             policy = selectedPolicy.toEnginePolicy();
         }
+        scan.policy(
+                policy.name(),
+                policy.mode().cliValue(),
+                policy.minimumSeverity().name());
 
         CloudAttackToolInstallation nodeInstallation = selected.forNode(node, listener);
         EngineInstallation installation = nodeInstallation.toEngineInstallation();
         EngineCommand command =
                 EngineCommand.scan(parsedType, WorkspaceRelativePath.of(inputPath), EngineOutputFormat.JSON, policy);
-        EngineExecutionResult result = new LauncherEngineExecutor()
-                .execute(
-                        installation,
-                        command,
-                        run,
-                        workspace,
-                        launcher,
-                        Duration.ofSeconds(installation.timeoutSeconds()),
-                        MAX_VERSION_OUTPUT_BYTES,
-                        listener);
+        EngineExecutionResult result;
+        try {
+            result = new LauncherEngineExecutor()
+                    .execute(
+                            installation,
+                            command,
+                            run,
+                            workspace,
+                            launcher,
+                            Duration.ofSeconds(installation.timeoutSeconds()),
+                            MAX_VERSION_OUTPUT_BYTES,
+                            listener);
+        } catch (InterruptedException e) {
+            boolean interrupted = Thread.interrupted();
+            try {
+                scan.finish("NOT_RUN", "execution-interrupted", null);
+            } catch (IOException saveFailure) {
+                e.addSuppressed(saveFailure);
+                listener.getLogger().println("CloudAttack cancellation report update failed.");
+            } finally {
+                if (interrupted) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+            throw e;
+        } catch (IOException e) {
+            scan.finish("ERROR", "adapter-io-error", null);
+            throw e;
+        }
         switch (result.status()) {
             case COMPLETED -> {
+                scan.finish(
+                        "incomplete".equals(result.analysisStatus()) ? "INCOMPLETE" : "COMPLETE", "", result.report());
                 listener.getLogger()
                         .printf(
                                 "CloudAttack execution=completed engineVersion=%s analysis=%s findings=%d policy=%s policyMode=%s minimumSeverity=%s incompletePolicy=%s gateDecision=%s exitCode=%d%n",
@@ -188,6 +249,7 @@ public final class CloudAttackBuilder extends Builder implements SimpleBuildStep
                 }
             }
             case GATE_BLOCKED -> {
+                scan.finish("GATE_BLOCKED", "", result.report());
                 listener.getLogger()
                         .printf(
                                 "CloudAttack execution=completed analysis=%s findings=%d policy=%s policyMode=%s minimumSeverity=%s gateDecision=blocked exitCode=%d%n",
@@ -197,9 +259,10 @@ public final class CloudAttackBuilder extends Builder implements SimpleBuildStep
                                 result.gateMode(),
                                 policy.minimumSeverity().name(),
                                 result.exitCode());
-                failClosed(listener, "gate=blocked", "CloudAttack security gate blocked the build.");
+                failClosed(listener, "gate=blocked", "CloudAttack security gate blocked the build.", scan, "");
             }
             case INCOMPLETE_ANALYSIS -> {
+                scan.finish("INCOMPLETE", "", result.report());
                 listener.getLogger()
                         .printf(
                                 "CloudAttack execution=incomplete analysis=%s findings=%d policy=%s policyMode=%s minimumSeverity=%s gateDecision=%s exitCode=%d%n",
@@ -213,14 +276,24 @@ public final class CloudAttackBuilder extends Builder implements SimpleBuildStep
                 failClosed(
                         listener,
                         "analysis=incomplete",
-                        "CloudAttack analysis was incomplete; the build is failing closed.");
+                        "CloudAttack analysis was incomplete; the build is failing closed.",
+                        scan,
+                        "");
             }
             case TIMED_OUT -> {
+                scan.finish("TIMED_OUT", "scanner-timeout", null);
                 listener.getLogger().println("CloudAttack execution=timeout; the agent process was terminated.");
                 failClosed(
-                        listener, "execution=timeout", "CloudAttack scan timed out; no successful scan was recorded.");
+                        listener,
+                        "execution=timeout",
+                        "CloudAttack scan timed out; no successful scan was recorded.",
+                        scan,
+                        "scanner-timeout");
             }
             case EXECUTION_ERROR -> {
+                String diagnostic =
+                        result.diagnosticCode().isBlank() ? "engine-execution-failed" : result.diagnosticCode();
+                scan.finish("ERROR", diagnostic, null);
                 if (!result.diagnosticCode().isBlank()) {
                     listener.getLogger().println("CloudAttack engineDiagnostic=" + result.diagnosticCode());
                 }
@@ -231,7 +304,9 @@ public final class CloudAttackBuilder extends Builder implements SimpleBuildStep
                 failClosed(
                         listener,
                         "execution=error",
-                        "CloudAttack scan failed. Verify the trusted engine installation, input file, and scanner output.");
+                        "CloudAttack scan failed. Verify the trusted engine installation, input file, and scanner output.",
+                        scan,
+                        diagnostic);
             }
         }
     }
@@ -240,8 +315,35 @@ public final class CloudAttackBuilder extends Builder implements SimpleBuildStep
         return value == null || value.isBlank() ? null : value.trim();
     }
 
-    private static void failClosed(TaskListener listener, String status, String message) throws AbortException {
-        listener.getLogger().println("CloudAttack " + status + "; no successful security scan was recorded.");
+    private static void failClosed(
+            TaskListener listener,
+            String status,
+            String message,
+            CloudAttackRunAction.ScanHandle scan,
+            String diagnosticCode)
+            throws IOException {
+        String currentStatus = scan.getStatus();
+        if (currentStatus != null
+                && !"COMPLETE".equals(currentStatus)
+                && !"GATE_BLOCKED".equals(currentStatus)
+                && !"INCOMPLETE".equals(currentStatus)
+                && !"ERROR".equals(currentStatus)
+                && !"TIMED_OUT".equals(currentStatus)) {
+            scan.finish("NOT_RUN", diagnosticCode, null);
+        }
+        String assessment = switch (currentStatus == null ? "" : currentStatus) {
+            case "COMPLETE", "GATE_BLOCKED" -> "complete";
+            case "INCOMPLETE" -> "incomplete";
+            default -> "unavailable";
+        };
+        String report = "complete".equals(assessment) || "incomplete".equals(assessment) ? "persisted" : "not-produced";
+        String gateDecision = "GATE_BLOCKED".equals(currentStatus) || "INCOMPLETE".equals(currentStatus)
+                ? "blocked"
+                : "not-evaluated";
+        listener.getLogger()
+                .println("CloudAttack " + status + "; assessment=" + assessment + " report=" + report
+                        + " gateDecision=" + gateDecision + " scanRecord="
+                        + (scan.isRecorded() ? "persisted" : "omitted") + " Jenkins build outcome=FAILURE.");
         throw new AbortException(message);
     }
 

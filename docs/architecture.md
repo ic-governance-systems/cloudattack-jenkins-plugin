@@ -26,6 +26,16 @@ CAJ1 accepted job configuration and deliberately failed closed because it did no
 
 No scanner process is launched on the controller. The executable and report are not copied into the HPI. Scan JSON is read from bounded stdout, avoiding a plugin-created report file in the untrusted workspace.
 
+## CAJ4 report and dashboard path
+
+The v1.1.0 JSON schema 1.2 report is first validated by `LauncherEngineExecutor`. Only a plugin-owned allowlist is copied into `EngineScanReport`: engine version, analysis status, gate mode/threshold/decision, finding counts, and bounded finding title, severity, rule ID, stable identity, remediation, change classification, risk impact and gate outcome. Scanner provenance, content hashes, paths, resource addresses, evidence, raw output, stderr, secrets and unrecognized fields are not retained. A second plugin-side check rejects inconsistent counts, unknown enum values, excessive finding counts and malformed lengths; display strings receive bounded secret/identifier redaction.
+
+`CloudAttackBuilder` attaches a `CloudAttackRunAction` to the matching Jenkins `Run` before validation or launch. It saves bounded per-step records through Jenkins' build storage lifecycle (`Run.save()`/build XML); the action is serialized with the build, reloads through `RunAction2`, and is naturally removed with that build by deletion and retention. It stores at most 20 scans per build and up to 100 findings per scan; parser validation is bounded at 5,000 findings and report stdout at 16 MiB. Failed validation, missing configuration, incomplete analysis, timeout, scanner errors and blocked gates remain distinguishable and are never presented as a passed assessment. Multiple build steps append distinct records.
+
+The build action supplies a Jenkins-native build report rendered through the standard Jenkins layout, and redacted JSON and SARIF 2.1.0 attachment endpoints. Jelly uses escape-by-default and displays only allowlisted strings. It exposes no arbitrary engine HTML. Endpoint access and the action target enforce `Item.READ` for the build. A transient project action computes a request-time summary from at most 30 retained recent runs, performs no indexing or background work, and enforces project `Item.READ`. It separates latest build, latest scan and latest complete assessment; comparisons are limited to matching input type, policy, gate settings and engine version, while explicitly warning that content scope may still differ. Missing reports are labelled as unavailable without inferring that no scan was performed.
+
+The plugin-generated JSON is `cloudattack-jenkins-report/v1`. SARIF maps safe finding fields to SARIF 2.1.0 results and omits locations/artifacts because the plugin does not retain validated location data. Exception expiry is not present in the engine report contract and is not fabricated; an engine error such as expiry rejection appears as a sanitized failed scan. See [`report-schema.md`](report-schema.md).
+
 ## Interfaces and dependencies
 
 `EngineCommand` describes fixed v1.1.0 arguments and typed policy settings, `EngineInstallation` carries administrator-selected engine identity, and `EngineExecutor` is the seam used by `LauncherEngineExecutor`. `CloudAttackToolInstallation` and `CloudAttackPolicyInstallation` are Jenkins `ToolInstallation` extensions with node-specific path translation. `AgentFiles` contains the `ControllerToAgentFileCallable` checks.
@@ -34,4 +44,4 @@ Production dependencies remain limited to Jenkins APIs and `structs` for the Pip
 
 ## Qualification boundary
 
-The implementation has deterministic synthetic fixtures for its command/process/report contract. The owner supplied six real v1.1.0 Windows-agent acceptance cases for CAJ2, and hosted Linux/Windows CI passed on the accepted CAJ2 commit. CAJ2 is complete; CAJ3 implementation and qualification are in progress, and neither milestone qualifies other agent platforms. See `docs/roadmap.md` for status.
+The implementation has deterministic synthetic fixtures for its command/process/report contract and a real v1.1.0 integration regression. CAJ3 owner acceptance and hosted Linux/Windows CI are complete on signed commit `90a644973593df33b64c0bfbd7f97f219585c9a7`, run `47798961658`. Neither milestone qualifies platforms outside the tested Linux and Windows CI matrix or the owner's Windows agent. CAJ4 reporting extends those boundaries; see `docs/roadmap.md` for current qualification status.

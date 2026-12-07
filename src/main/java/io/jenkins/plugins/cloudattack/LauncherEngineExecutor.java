@@ -27,6 +27,9 @@ import net.sf.json.JSONSerializer;
 public final class LauncherEngineExecutor implements EngineExecutor {
     private static final int MAX_VERSION_OUTPUT_BYTES = 4096;
     private static final int MAX_ENGINE_DIAGNOSTIC_BYTES = 8192;
+    private static final int MAX_VALIDATED_FINDINGS = 5000;
+    private static final int MAX_STORED_FINDINGS = CloudAttackRunAction.MAX_FINDINGS_PER_SCAN;
+    private static final Pattern SAFE_REPORT_ID = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}");
     private static final Pattern VERSION_OUTPUT =
             Pattern.compile("cloudattack version ([^ ]+) \\(revision ([^,\\r\\n]+), built ([^)\\r\\n]+)\\)\\s*");
     private static final OutputStream DISCARD = new OutputStream() {
@@ -140,7 +143,7 @@ public final class LauncherEngineExecutor implements EngineExecutor {
             }
 
             phase = "engine-report-validation";
-            ScanReport report = parseReport(reportOutput.bytes(), installation, command);
+            EngineScanReport report = parseReport(reportOutput.bytes(), installation, command);
             if (report == null) {
                 return error(scanExit, "engine-report-invalid");
             }
@@ -154,7 +157,8 @@ public final class LauncherEngineExecutor implements EngineExecutor {
                         report.engineVersion(),
                         report.analysisStatus(),
                         report.gateMode(),
-                        report.gateDecision());
+                        report.gateDecision(),
+                        report);
             }
             if (scanExit == 1 && "blocked".equals(report.gateDecision())) {
                 return new EngineExecutionResult(
@@ -165,7 +169,8 @@ public final class LauncherEngineExecutor implements EngineExecutor {
                         report.engineVersion(),
                         report.analysisStatus(),
                         report.gateMode(),
-                        report.gateDecision());
+                        report.gateDecision(),
+                        report);
             }
             if (scanExit == 0 && "passed".equals(report.gateDecision())) {
                 return new EngineExecutionResult(
@@ -176,7 +181,8 @@ public final class LauncherEngineExecutor implements EngineExecutor {
                         report.engineVersion(),
                         report.analysisStatus(),
                         report.gateMode(),
-                        report.gateDecision());
+                        report.gateDecision(),
+                        report);
             }
             return error(scanExit);
         } catch (IOException e) {
@@ -287,7 +293,7 @@ public final class LauncherEngineExecutor implements EngineExecutor {
                 && !matcher.group(3).isBlank();
     }
 
-    private static ScanReport parseReport(byte[] bytes, EngineInstallation installation, EngineCommand command) {
+    private static EngineScanReport parseReport(byte[] bytes, EngineInstallation installation, EngineCommand command) {
         if (bytes == null || bytes.length == 0 || bytes.length > AgentFiles.MAX_REPORT_BYTES) {
             return null;
         }
@@ -337,17 +343,144 @@ public final class LauncherEngineExecutor implements EngineExecutor {
                     || !command.policy().minimumSeverity().name().equals(minimumSeverity)
                     || !command.policy().incompleteAnalysis().cliValue().equals(incompletePolicy)
                     || findingCount < 0
+                    || findingCount > MAX_VALIDATED_FINDINGS
                     || findingCount != findings.size()) {
                 return null;
             }
-            return new ScanReport(installation.expectedVersion(), analysisStatus, gateMode, gateDecision, findingCount);
+            int criticalCount = 0;
+            int highCount = 0;
+            int mediumCount = 0;
+            int lowCount = 0;
+            int blockedCount = 0;
+            List<EngineScanReport.Finding> safeFindings = new ArrayList<>();
+            for (int index = 0; index < findings.size(); index++) {
+                Object item = findings.get(index);
+                if (!(item instanceof JSONObject finding)) {
+                    return null;
+                }
+                String severity = requiredString(finding, "severity");
+                String title = requiredString(finding, "title");
+                String ruleId = optionalString(finding, "rule_id");
+                String identityStatus = optionalString(finding, "identity_status");
+                String findingId = optionalString(finding, "finding_id");
+                String changeClassification = optionalString(finding, "change_classification");
+                String riskImpact = optionalString(finding, "risk_impact");
+                String gateOutcome = optionalString(finding, "gate_outcome");
+                String remediation = optionalString(finding, "remediation");
+                if (severity == null
+                        || title == null
+                        || title.isBlank()
+                        || title.length() > 8192
+                        || ruleId == null
+                        || (!ruleId.isEmpty() && !SAFE_REPORT_ID.matcher(ruleId).matches())
+                        || identityStatus == null
+                        || findingId == null
+                        || changeClassification == null
+                        || !isOptionalEnum(
+                                changeClassification, "introduced", "changed", "resolved", "unchanged", "unknown")
+                        || riskImpact == null
+                        || !isOptionalEnum(
+                                riskImpact,
+                                "introduced",
+                                "materially_worsened",
+                                "reduced",
+                                "unchanged",
+                                "context_only",
+                                "resolved",
+                                "unknown")
+                        || gateOutcome == null
+                        || !isOptionalEnum(gateOutcome, "reported", "non_blocking", "excepted", "blocked")
+                        || remediation == null
+                        || remediation.length() > 8192) {
+                    return null;
+                }
+                switch (severity) {
+                    case "CRITICAL" -> criticalCount++;
+                    case "HIGH" -> highCount++;
+                    case "MEDIUM" -> mediumCount++;
+                    case "LOW" -> lowCount++;
+                    default -> {
+                        return null;
+                    }
+                }
+                if ("blocked".equals(gateOutcome)) {
+                    blockedCount++;
+                }
+                if (index < MAX_STORED_FINDINGS) {
+                    String stableFindingId = "stable".equals(identityStatus)
+                                    && SAFE_REPORT_ID.matcher(findingId).matches()
+                            ? findingId
+                            : "";
+                    safeFindings.add(new EngineScanReport.Finding(
+                            ruleId,
+                            stableFindingId,
+                            severity,
+                            title,
+                            changeClassification,
+                            riskImpact,
+                            gateOutcome,
+                            remediation));
+                }
+            }
+            if (criticalCount != requiredInteger(summary, "critical")
+                    || highCount != requiredInteger(summary, "high")
+                    || mediumCount != requiredInteger(summary, "medium")
+                    || lowCount != requiredInteger(summary, "low")
+                    || blockedCount != requiredInteger(gate, "blocked_findings")
+                    || (blockedCount > 0 && !"blocked".equals(gateDecision))) {
+                return null;
+            }
+            return new EngineScanReport(
+                    installation.expectedVersion(),
+                    analysisStatus,
+                    gateMode,
+                    minimumSeverity,
+                    gateDecision,
+                    findingCount,
+                    criticalCount,
+                    highCount,
+                    mediumCount,
+                    lowCount,
+                    safeFindings,
+                    Math.max(0, findingCount - safeFindings.size()));
         } catch (RuntimeException e) {
             return null;
         }
     }
 
-    private record ScanReport(
-            String engineVersion, String analysisStatus, String gateMode, String gateDecision, int findingCount) {}
+    private static String requiredString(JSONObject object, String key) {
+        Object value = object.get(key);
+        return value instanceof String text ? text : null;
+    }
+
+    private static String optionalString(JSONObject object, String key) {
+        if (!object.containsKey(key)) {
+            return "";
+        }
+        return requiredString(object, key);
+    }
+
+    private static int requiredInteger(JSONObject object, String key) {
+        Object value = object.get(key);
+        if (!(value instanceof Number number)) {
+            return -1;
+        }
+        double doubleValue = number.doubleValue();
+        int intValue = number.intValue();
+        return doubleValue == intValue ? intValue : -1;
+    }
+
+    private static boolean isOptionalEnum(String value, String... choices) {
+        if (value.isEmpty()) {
+            return true;
+        }
+        for (String choice : choices) {
+            if (choice.equals(value)) {
+                return true;
+            }
+        }
+        return false;
+    }
 
     private static final class LimitedCapture extends OutputStream {
         private final byte[] data;

@@ -25,8 +25,11 @@ public final class WindowsFixtureMain {
 
     private static int run(String[] args) throws IOException, InterruptedException {
         Properties config = new Properties();
-        try (var input = Files.newInputStream(Path.of(".cloudattack-fixture.properties"))) {
-            config.load(input);
+        Path fixtureProperties = Path.of(".cloudattack-fixture.properties");
+        if (Files.isRegularFile(fixtureProperties)) {
+            try (var input = Files.newInputStream(fixtureProperties)) {
+                config.load(input);
+            }
         }
         String mode = config.getProperty("mode", "valid");
         if (args.length == 1 && "version".equals(args[0])) {
@@ -101,17 +104,53 @@ public final class WindowsFixtureMain {
 
     private static String report(String inputFlag, Properties config) {
         int findings = Integer.parseInt(config.getProperty("findings", "0"));
-        String findingsJson = findings == 0 ? "[]" : "[{\"id\":\"synthetic-fixture\"}]";
+        StringBuilder findingsJson = new StringBuilder("[");
+        for (int index = 0; index < findings; index++) {
+            if (index > 0) {
+                findingsJson.append(',');
+            }
+            String outcome = "blocked".equals(config.getProperty("decision", "passed")) ? "blocked" : "non_blocking";
+            String severity = index == 0 ? "CRITICAL" : "HIGH";
+            String title = index == 0
+                    ? "Synthetic <script>alert('x')</script> arn:aws:iam::123456789012:role/admin"
+                    : "Synthetic secondary finding for filter validation";
+            findingsJson
+                    .append("{\"id\":\"synthetic-fixture\",\"severity\":\"")
+                    .append(severity)
+                    .append("\",\"title\":\"")
+                    .append(title)
+                    .append("\",")
+                    .append("\"rule_id\":\"synthetic-fixture\",\"finding_id\":\"synthetic-finding-")
+                    .append(index)
+                    .append("\",\"identity_status\":\"stable\",\"change_classification\":\"")
+                    .append(index == 0 ? "introduced" : "unchanged")
+                    .append("\",")
+                    .append("\"risk_impact\":\"")
+                    .append(index == 0 ? "materially_worsened" : "unchanged")
+                    .append("\",\"gate_outcome\":\"")
+                    .append(outcome)
+                    .append(
+                            "\",\"remediation\":\"Rotate password=top-secret-value and review arn:aws:iam::123456789012:role/admin.\"}");
+        }
+        findingsJson.append(']');
         String sourceType = "--input".equals(inputFlag) ? "aws-iam-json" : "terraform-plan";
+        int criticalCount = findings == 0 ? 0 : 1;
+        int highCount = Math.max(0, findings - 1);
+        if ("contradictory".equals(config.getProperty("mode"))) {
+            highCount++;
+        }
+        String decision = config.getProperty("decision", "passed");
+        int blockedFindings = "blocked".equals(decision) ? findings : 0;
         return "{\"schema_version\":\"1.2\",\"tool\":{\"name\":\"cloudattack\",\"edition\":\"community\",\"version\":\"1.1.0\"},"
                 + "\"scan\":{\"source_type\":\"" + sourceType + "\"},\"summary\":{\"total\":" + findings
-                + "},\"findings\":" + findingsJson + ",\"analysis\":{\"status\":\""
+                + ",\"critical\":" + criticalCount + ",\"high\":" + highCount + ",\"medium\":0,\"low\":0},\"findings\":"
+                + findingsJson + ",\"analysis\":{\"status\":\""
                 + config.getProperty("analysis", "complete") + "\"},\"gate\":{\"mode\":\""
                 + config.getProperty("gateMode", "report-only") + "\",\"minimum_severity\":\""
                 + config.getProperty("minimumSeverity", "HIGH") + "\",\"incomplete_analysis\":\""
                 + config.getProperty("incompletePolicy", "block") + "\",\"decision\":\""
-                + config.getProperty("decision", "passed")
-                + "\"},\"compatibility\":{\"engine_version\":\"1.1.0\",\"report_schema\":\"1.2\"},"
+                + decision + "\",\"blocked_findings\":" + blockedFindings
+                + "},\"compatibility\":{\"engine_version\":\"1.1.0\",\"report_schema\":\"1.2\"},"
                 + "\"privacy\":{\"sensitive_values_redacted\":true}}";
     }
 

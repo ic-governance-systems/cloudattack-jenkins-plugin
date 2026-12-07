@@ -39,3 +39,17 @@
 - **Output tampering:** JSON is captured from the scanner process channel and validated, but a compromised engine or build agent can fabricate output. A checksum is useful only under the trusted agent-directory assumptions above.
 
 Any future state-changing endpoint must enforce Jenkins permissions, use POST and retain Jenkins CSRF protection. Add endpoints only when a concrete feature requires them.
+
+## CAJ4 report storage and presentation
+
+The plugin persists only the validated allowlist defined in [`report-schema.md`](report-schema.md), as bounded `CloudAttackRunAction` data in the Jenkins build record. It stores no raw scanner output, stderr, workspace input, Terraform plan, IAM inventory, evidence, resource address, engine content digest, executable path, trusted policy path, credential or secret value. Display text is length-limited, normalized and redacted for common secret assignments, AWS ARNs/account numbers, access-key patterns and URL credentials. Jelly is escape-by-default; engine-supplied strings are never treated as HTML. JSON and SARIF are generated from the same redacted allowlist and served as attachments with safe media types and `nosniff`.
+
+Report storage is local to the controller's ordinary Jenkins build storage. It follows build deletion and retention and reloads with Jenkins build records. There is no external database, report service, background indexing, telemetry or internet dependency. Each build retains at most 20 scan records, each report retains at most 100 finding details, validated output is capped at 16 MiB and the engine-result parser rejects more than 5,000 findings. The project dashboard inspects at most 30 builds per request. These bounds limit report persistence and rendering; Jenkins/OS controls must still bound concurrent builds, agent CPU, scanner memory and total controller disk use.
+
+Every build report, JSON/SARIF endpoint and project dashboard checks Jenkins `Item.READ` for the associated build or project, including direct URL access. This governs who can see Jenkins reports. It does not protect the originating inputs or trusted agent files from an OS user with access to those locations, nor does it force every job to run the scanner.
+
+The engine schema does not provide safe exception expiry metadata in its finding report, so the dashboard shows only the engine-supplied `excepted` outcome; expiry is not guessed. If an expired exception makes the engine reject the scan, the persisted entry is an error with a fixed diagnostic code and cannot appear as a successful assessment. A malformed, contradictory or incomplete report is likewise never displayed as a valid assessment. A complete blocked gate is a complete assessment but remains a Jenkins failed build.
+
+## Security enforcement boundaries retained
+
+The plugin enforces administrator permissions on global installation/policy configuration, trusted executable identity checks, agent-only execution, workspace-relative input isolation, pinned baseline/exception checks, fail-closed analysis and safe report access. Jenkins job authorization still controls who may select a weaker optional policy or remove a scanner step. The plugin does not provide mandatory organization-wide non-bypassable enforcement. Trusted executable/policy directories require operating-system ACLs that prevent job identities from writing; the digest check and later file opening have a time-of-check/time-of-use race. These documented deployment limits remain in force after CAJ4.

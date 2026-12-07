@@ -37,4 +37,12 @@ The installable HPI is written to `target/cloudattack.hpi`. CI runs verification
 
 The plugin does not download the scanner, accept job-supplied executable or policy paths or arguments, request cloud credentials, transmit scan data or add telemetry. A successful Jenkins build requires a valid report and a passed engine gate; policy input errors always fail closed.
 
+## Native security reports
+
+Each CloudAttack build step adds a **CloudAttack Security** report to its Jenkins build page, including when configuration, the scanner, analysis completeness, or a gate fails. The report distinguishes a complete scan with zero findings from findings, an incomplete scan and an execution error. A build without a stored report is labelled **No CloudAttack report available**; absence of a report alone does not prove that no scan was attempted. Multiple steps are stored as separate scans. Finding titles, remediation, rule and stable finding identifiers, severity, and engine-supplied change/risk/gate classifications are retained only after schema validation and plugin redaction. Each build stores at most 20 scans and 100 displayed findings per scan; larger accepted results show the retained total and omitted count.
+
+An authorized build reader can download a redacted plugin JSON report or SARIF 2.1.0 from the build report. These exports deliberately omit infrastructure locations, input evidence, source locations and artifacts. A **CloudAttack Security** project page summarizes at most 30 recent builds and links to build reports. Trend comparisons require matching input type, policy, gate mode, minimum severity and engine version; matching those settings does not prove that input contents or scope match. Build actions live with Jenkins build storage and are removed when Jenkins deletes the build or applies retention. The JSON and SARIF fields are documented in [`docs/report-schema.md`](docs/report-schema.md).
+
+All report pages and downloads require Jenkins `Item.READ` for the build or project. Storage remains inside Jenkins build records; the plugin adds no external database, service, telemetry, registration or internet requirement. See [`docs/security-model.md`](docs/security-model.md) for the allowlist, retention and deployment limitations.
+
 See `docs/development.md` for isolated development and local agent instructions, `docs/security-model.md` for trust requirements, and `docs/engine-integration.md` for the exact supported CLI contract.

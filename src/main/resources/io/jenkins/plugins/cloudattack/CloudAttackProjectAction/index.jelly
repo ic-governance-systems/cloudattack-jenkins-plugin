@@ -1,0 +1,104 @@
+<?jelly escape-by-default='true'?>
+<j:jelly xmlns:j="jelly:core" xmlns:st="jelly:stapler" xmlns:l="/lib/layout">
+  <l:layout title="CloudAttack Security">
+    <l:main-panel>
+      <h1>CloudAttack Security</h1>
+      <div class="jenkins-main-content">
+    <j:set var="dashboard" value="${it.dashboard}"/>
+    <p>Recent build history is bounded to ${dashboard.inspectedBuildCount} builds. Failed, incomplete and missing scans are shown separately and are never treated as zero findings.</p>
+    <j:if test="${dashboard.historyTruncated}">
+      <div class="jenkins-alert jenkins-alert-info" role="status">Showing the newest ${dashboard.inspectedBuildCount} builds.</div>
+    </j:if>
+
+    <div class="jenkins-section">
+      <h2>Latest build and scan status</h2>
+      <j:choose>
+        <j:when test="${dashboard.latestBuild ne null}">
+          <j:choose>
+            <j:when test="${dashboard.latestBuild.hasScan()}">
+              <p>Build <a href="${dashboard.latestBuild.buildUrl}">${dashboard.latestBuild.buildNumber}</a>: ${dashboard.latestBuild.statusLabel}; Jenkins result ${dashboard.latestBuild.buildResult}.</p>
+              <j:if test="${not empty dashboard.latestBuild.analysisStatus}"><p>Analysis: ${dashboard.latestBuild.analysisStatus}; gate: ${dashboard.latestBuild.gateDecision}.</p></j:if>
+            </j:when>
+            <j:otherwise><p>Build <a href="${dashboard.latestBuild.buildUrl}">${dashboard.latestBuild.buildNumber}</a>: No CloudAttack report available. Jenkins result: ${dashboard.latestBuild.buildResult}.</p></j:otherwise>
+          </j:choose>
+          <j:if test="${dashboard.latestScan ne null and dashboard.latestScan ne dashboard.latestBuild}">
+            <p>Most recent recorded scan: <a href="${dashboard.latestScan.buildUrl}">build ${dashboard.latestScan.buildNumber}</a> — ${dashboard.latestScan.statusLabel}; analysis ${dashboard.latestScan.analysisStatus}; gate ${dashboard.latestScan.gateDecision}.</p>
+          </j:if>
+        </j:when>
+        <j:otherwise><p>No CloudAttack report is available in the recent build history.</p></j:otherwise>
+      </j:choose>
+    </div>
+
+    <div class="jenkins-section">
+      <h2>Latest valid security assessment</h2>
+      <j:choose>
+        <j:when test="${dashboard.latestAssessment ne null}">
+          <p>Build <a href="${dashboard.latestAssessment.buildUrl}">${dashboard.latestAssessment.buildNumber}</a> has the most recent complete assessment. This is historical if a newer build failed, was incomplete, or did not run CloudAttack.</p>
+          <p>Policy: ${dashboard.latestAssessment.policyName}; input type: ${dashboard.latestAssessment.inputType}; engine: ${dashboard.latestAssessment.engineVersion}.</p>
+          <p>Findings — Critical: ${dashboard.latestAssessment.criticalCount}, High: ${dashboard.latestAssessment.highCount}, Medium: ${dashboard.latestAssessment.mediumCount}, Low: ${dashboard.latestAssessment.lowCount}.</p>
+        </j:when>
+        <j:otherwise><p>No complete security assessment is available in the recent build history.</p></j:otherwise>
+      </j:choose>
+    </div>
+
+    <div class="jenkins-section">
+      <h2>Recent security regressions</h2>
+      <p>Only engine-supplied introduced or materially worsened classifications from complete assessments are listed.</p>
+      <j:choose>
+        <j:when test="${empty dashboard.regressions}"><p>No engine-classified recent regressions were recorded.</p></j:when>
+        <j:otherwise>
+          <ul>
+            <j:forEach var="regression" items="${dashboard.regressions}">
+              <li><a href="${regression.entry.buildUrl}">Build ${regression.entry.buildNumber}</a>: ${regression.finding.severity} — ${regression.finding.title} (${regression.finding.changeClassification}; ${regression.finding.riskImpact})</li>
+            </j:forEach>
+          </ul>
+        </j:otherwise>
+      </j:choose>
+    </div>
+
+    <div class="jenkins-section">
+      <h2>Build-to-build findings trend</h2>
+      <p>Counts are compared only for matching input type, policy, gate settings and engine version. Input content scopes may still differ; use each build report for its assessment context.</p>
+      <j:choose>
+        <j:when test="${empty dashboard.trend}"><p>No comparable complete assessments are available.</p></j:when>
+        <j:otherwise>
+          <table class="jenkins-table">
+            <caption>Finding counts for comparable complete assessments</caption>
+            <thead><tr><th scope="col">Build</th><th scope="col">Critical</th><th scope="col">High</th><th scope="col">Medium</th><th scope="col">Low</th></tr></thead>
+            <tbody>
+              <j:forEach var="point" items="${dashboard.trend}">
+                <tr>
+                  <td><a href="${point.entry.buildUrl}">${point.entry.buildNumber}</a></td>
+                  <td>${point.criticalCount}</td><td>${point.highCount}</td><td>${point.mediumCount}</td><td>${point.lowCount}</td>
+                </tr>
+              </j:forEach>
+            </tbody>
+          </table>
+        </j:otherwise>
+      </j:choose>
+    </div>
+
+    <div class="jenkins-section">
+      <h2>Recent builds</h2>
+      <j:choose>
+        <j:when test="${empty dashboard.entries}"><p>No builds are available.</p></j:when>
+        <j:otherwise>
+          <table class="jenkins-table">
+            <caption>CloudAttack status for the newest builds</caption>
+            <thead><tr><th scope="col">Build</th><th scope="col">Jenkins result</th><th scope="col">CloudAttack status</th><th scope="col">Analysis</th><th scope="col">Gate</th></tr></thead>
+            <tbody>
+              <j:forEach var="entry" items="${dashboard.entries}">
+                <tr>
+                  <td><a href="${entry.buildUrl}">${entry.buildNumber}</a></td>
+                  <td>${entry.buildResult}</td><td>${entry.statusLabel}</td><td>${entry.analysisStatus}</td><td>${entry.gateDecision}</td>
+                </tr>
+              </j:forEach>
+            </tbody>
+          </table>
+        </j:otherwise>
+      </j:choose>
+    </div>
+      </div>
+    </l:main-panel>
+  </l:layout>
+</j:jelly>

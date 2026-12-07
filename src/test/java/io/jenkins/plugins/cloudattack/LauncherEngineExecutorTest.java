@@ -255,6 +255,10 @@ class LauncherEngineExecutorTest {
         j.assertLogContains(
                 "analysis=complete findings=0 policy=Built-in defaults policyMode=report-only minimumSeverity=HIGH",
                 zeroFindings);
+        CloudAttackRunAction.ScanRecord zeroReport =
+                zeroFindings.getAction(CloudAttackRunAction.class).getScans().get(0);
+        assertEquals(0, zeroReport.getFindingCount());
+        assertTrue(zeroReport.isCompleteAssessment());
     }
 
     @Test
@@ -271,6 +275,10 @@ class LauncherEngineExecutorTest {
                 "execution=completed analysis=complete findings=1 policy=all-policy policyMode=all minimumSeverity=HIGH gateDecision=blocked exitCode=1",
                 build);
         assertFalse(build.getLog().contains("execution=completed engineVersion="));
+        CloudAttackRunAction.ScanRecord blockedReport =
+                build.getAction(CloudAttackRunAction.class).getScans().get(0);
+        assertEquals("GATE_BLOCKED", blockedReport.getStatus());
+        assertTrue(blockedReport.isCompleteAssessment(), "a complete gate-blocked scan remains a valid assessment");
     }
 
     @Test
@@ -468,6 +476,10 @@ class LauncherEngineExecutorTest {
         assertEquals(Result.FAILURE, incomplete.getResult());
         j.assertLogContains("execution=incomplete analysis=incomplete", incomplete);
         assertFalse(incomplete.getLog().contains("execution=completed engineVersion="));
+        CloudAttackRunAction.ScanRecord incompleteReport =
+                incomplete.getAction(CloudAttackRunAction.class).getScans().get(0);
+        assertEquals("INCOMPLETE", incompleteReport.getStatus());
+        assertFalse(incompleteReport.isCompleteAssessment());
 
         Fixture excessiveFixture =
                 installFixture(j, agent, "1.1.0", "too-large", 0, "complete", "report-only", "passed", 0, 120);
@@ -475,6 +487,26 @@ class LauncherEngineExecutorTest {
                 runBuild(j, agent, TestInputType.IAM_JSON, "iam.json", excessiveFixture, Result.FAILURE);
         assertEquals(Result.FAILURE, excessive.getResult());
         j.assertLogContains("execution=error exitCode=0", excessive);
+        CloudAttackRunAction.ScanRecord errorReport =
+                excessive.getAction(CloudAttackRunAction.class).getScans().get(0);
+        assertEquals("ERROR", errorReport.getStatus());
+        assertFalse(errorReport.isCompleteAssessment());
+    }
+
+    @Test
+    void contradictoryReportSummaryIsNotPersistedAsAnAssessment(JenkinsRule j) throws Exception {
+        DumbSlave agent = createAgent(j);
+        Fixture fixture =
+                installFixture(j, agent, "1.1.0", "contradictory", 0, "complete", "report-only", "passed", 1, 120);
+
+        FreeStyleBuild build = runBuild(j, agent, TestInputType.IAM_JSON, "iam.json", fixture, Result.FAILURE);
+
+        j.assertLogContains("engineDiagnostic=engine-report-invalid", build);
+        CloudAttackRunAction action = build.getAction(CloudAttackRunAction.class);
+        assertNotNull(action, "an invalid report still leaves a sanitized failed-scan record");
+        assertEquals("ERROR", action.getScans().get(0).getStatus());
+        assertFalse(action.getScans().get(0).isCompleteAssessment());
+        assertTrue(action.getScans().get(0).getFindings().isEmpty());
     }
 
     @Test
@@ -525,7 +557,11 @@ class LauncherEngineExecutorTest {
         assertTrue(marker.exists(), "fixture did not start its version process");
         build.getExecutor().interrupt();
         j.waitForCompletion(build);
-        assertEquals(Result.ABORTED, build.getResult());
+        assertEquals(Result.ABORTED, build.getResult(), String.join("\n", build.getLog()));
+        assertEquals(
+                "NOT_RUN",
+                build.getAction(CloudAttackRunAction.class).getScans().get(0).getStatus(),
+                "the interrupted scan is persisted as not performed");
     }
 
     @Test
@@ -582,6 +618,11 @@ class LauncherEngineExecutorTest {
             j.assertLogContains("execution=completed analysis=complete", blocked);
             j.assertLogContains("gateDecision=blocked exitCode=1", blocked);
             assertFalse(blocked.getLog().contains("engineDiagnostic="));
+            CloudAttackRunAction blockedAction = blocked.getAction(CloudAttackRunAction.class);
+            assertNotNull(blockedAction, "the real engine result is persisted with the build");
+            assertEquals("GATE_BLOCKED", blockedAction.getScans().get(0).getStatus());
+            assertTrue(blockedAction.getScans().get(0).getFindingCount() > 0);
+            assertEquals("real-engine-strict", blockedAction.getScans().get(0).getPolicyName());
 
             FilePath validExceptions = policyDirectory.child("caj3-valid-exceptions.json");
             validExceptions.write(engineExceptions(blockedReport, Instant.now().plus(90, ChronoUnit.DAYS)), "UTF-8");
@@ -633,6 +674,11 @@ class LauncherEngineExecutorTest {
             FreeStyleBuild expired = j.buildAndAssertStatus(Result.FAILURE, job);
             j.assertLogContains("engineDiagnostic=expired-exception", expired);
             j.assertLogContains("execution=error exitCode=2", expired);
+            CloudAttackRunAction expiredAction = expired.getAction(CloudAttackRunAction.class);
+            assertNotNull(expiredAction);
+            assertEquals("ERROR", expiredAction.getScans().get(0).getStatus());
+            assertEquals("expired-exception", expiredAction.getScans().get(0).getDiagnosticCode());
+            assertFalse(expiredAction.getScans().get(0).isCompleteAssessment());
             for (Object finding : blockedReport.getJSONArray("findings")) {
                 assertFalse(
                         expired.getLog().contains(((JSONObject) finding).getString("finding_id")),
@@ -728,7 +774,7 @@ class LauncherEngineExecutorTest {
         return document.toString() + "\n";
     }
 
-    private static DumbSlave createAgent(JenkinsRule j) throws Exception {
+    static DumbSlave createAgent(JenkinsRule j) throws Exception {
         return j.createOnlineSlave();
     }
 
@@ -755,13 +801,13 @@ class LauncherEngineExecutorTest {
         return j.buildAndAssertStatus(expectedStatus, createJob(j, agent, inputType, inputPath, fixture, policyName));
     }
 
-    private static FreeStyleProject createJob(
+    static FreeStyleProject createJob(
             JenkinsRule j, DumbSlave agent, TestInputType inputType, String inputPath, Fixture fixture)
             throws Exception {
         return createJob(j, agent, inputType, inputPath, fixture, null);
     }
 
-    private static FreeStyleProject createJob(
+    static FreeStyleProject createJob(
             JenkinsRule j,
             DumbSlave agent,
             TestInputType inputType,
@@ -803,7 +849,7 @@ class LauncherEngineExecutorTest {
         assertFalse(build.getLog().contains("execution=completed engineVersion="));
     }
 
-    private static Fixture installFixture(
+    static Fixture installFixture(
             JenkinsRule j,
             DumbSlave agent,
             String version,
@@ -830,7 +876,7 @@ class LauncherEngineExecutorTest {
                 "block");
     }
 
-    private static Fixture installFixture(
+    static Fixture installFixture(
             JenkinsRule j,
             DumbSlave agent,
             String version,
@@ -908,7 +954,7 @@ class LauncherEngineExecutorTest {
                 incompletePolicy);
     }
 
-    private static void prepareWorkspace(DumbSlave agent, FreeStyleProject job, Fixture fixture, String inputPath)
+    static void prepareWorkspace(DumbSlave agent, FreeStyleProject job, Fixture fixture, String inputPath)
             throws Exception {
         FilePath workspace = agent.getWorkspaceFor(job);
         workspace.mkdirs();
@@ -916,6 +962,10 @@ class LauncherEngineExecutorTest {
         if (fixture != null && !agent.toComputer().isUnix()) {
             workspace.child(".cloudattack-fixture.properties").write(fixture.properties(), "UTF-8");
         }
+    }
+
+    static String runFixtureVersion(FilePath workspace, FilePath executable) throws IOException, InterruptedException {
+        return workspace.act(new RunFixtureVersionCallable(executable.getRemote()));
     }
 
     private static HtmlPage currentPage(WebClient web, HtmlPage previous) {
@@ -1005,7 +1055,7 @@ class LauncherEngineExecutorTest {
                 "field did not persist: " + field);
     }
 
-    private static void configurePolicy(
+    static void configurePolicy(
             JenkinsRule j,
             DumbSlave agent,
             String name,
@@ -1032,6 +1082,9 @@ class LauncherEngineExecutorTest {
         Jenkins.get()
                 .getDescriptorByType(CloudAttackPolicyInstallation.DescriptorImpl.class)
                 .setInstallations(policy);
+        Jenkins.get()
+                .getDescriptorByType(CloudAttackPolicyInstallation.DescriptorImpl.class)
+                .save();
     }
 
     private static FilePath createWindowsFixtureExecutable(DumbSlave agent) throws IOException, InterruptedException {
@@ -1068,6 +1121,7 @@ class LauncherEngineExecutorTest {
                 Jenkins.get().getDescriptorByType(CloudAttackToolInstallation.DescriptorImpl.class);
         descriptor.setInstallations(
                 new CloudAttackToolInstallation(name, executable, expectedVersion, sha256, timeoutSeconds));
+        descriptor.save();
     }
 
     private static String fixtureScript(
@@ -1080,8 +1134,35 @@ class LauncherEngineExecutorTest {
             int findings,
             String minimumSeverity,
             String incompletePolicy) {
-        String findingsJson =
-                findings == 0 ? "[]" : "[{\"id\":\"synthetic-fixture\",\"resource\":\"FIXTURE_RAW_REPORT\"}]";
+        StringBuilder findingsJson = new StringBuilder("[");
+        for (int index = 0; index < findings; index++) {
+            if (index > 0) {
+                findingsJson.append(',');
+            }
+            String outcome = "blocked".equals(decision) ? "blocked" : "non_blocking";
+            String severity = index == 0 ? "CRITICAL" : "HIGH";
+            String title = index == 0
+                    ? "Synthetic <script>alert('x')</script> arn:aws:iam::123456789012:role/admin"
+                    : "Synthetic secondary finding for filter validation";
+            findingsJson
+                    .append("{\"id\":\"synthetic-fixture\",\"severity\":\"")
+                    .append(severity)
+                    .append("\",\"title\":\"")
+                    .append(title)
+                    .append("\",")
+                    .append("\"rule_id\":\"synthetic-fixture\",\"finding_id\":\"synthetic-finding-")
+                    .append(index)
+                    .append("\",\"identity_status\":\"stable\",\"change_classification\":\"")
+                    .append(index == 0 ? "introduced" : "unchanged")
+                    .append("\",")
+                    .append("\"risk_impact\":\"")
+                    .append(index == 0 ? "materially_worsened" : "unchanged")
+                    .append("\",\"gate_outcome\":\"")
+                    .append(outcome)
+                    .append(
+                            "\",\"remediation\":\"Rotate password=top-secret-value and review arn:aws:iam::123456789012:role/admin.\"}");
+        }
+        findingsJson.append(']');
         String scanAction = switch (mode) {
             case "error" -> "exit 2";
             case "unexpected" -> "exit 7";
@@ -1099,11 +1180,16 @@ class LauncherEngineExecutorTest {
         String report =
                 "{\"schema_version\":\"1.2\",\"tool\":{\"name\":\"cloudattack\",\"edition\":\"community\",\"version\":\"1.1.0\"},"
                         + "\"scan\":{\"source_type\":\"@SOURCE@\"},\"summary\":{\"total\":" + findings
-                        + "},\"findings\":" + findingsJson
+                        + ",\"critical\":" + (findings == 0 ? 0 : 1) + ",\"high\":" + Math.max(0, findings - 1)
+                        + ",\"medium\":0,\"low\":0},\"findings\":" + findingsJson
                         + ",\"analysis\":{\"status\":\"" + analysis + "\"},\"gate\":{\"mode\":\"" + gateMode
                         + "\",\"minimum_severity\":\"" + minimumSeverity.toUpperCase(java.util.Locale.ROOT)
                         + "\",\"incomplete_analysis\":\"" + incompletePolicy + "\",\"decision\":\"" + decision
-                        + "\"},\"compatibility\":{\"engine_version\":\"1.1.0\",\"report_schema\":\"1.2\"},\"privacy\":{\"sensitive_values_redacted\":true}}";
+                        + "\",\"blocked_findings\":" + ("blocked".equals(decision) ? findings : 0)
+                        + "},\"compatibility\":{\"engine_version\":\"1.1.0\",\"report_schema\":\"1.2\"},\"privacy\":{\"sensitive_values_redacted\":true}}";
+        if ("contradictory".equals(mode)) {
+            report = report.replace("\"high\":" + findings, "\"high\":" + (findings + 1));
+        }
         return """
                 #!/bin/sh
                 set -eu
@@ -1149,7 +1235,7 @@ class LauncherEngineExecutorTest {
                 .replace("@EXIT_CODE@", Integer.toString(exitCode));
     }
 
-    private record Fixture(
+    record Fixture(
             FilePath executable,
             String version,
             String mode,
@@ -1173,7 +1259,7 @@ class LauncherEngineExecutorTest {
         }
     }
 
-    private enum TestInputType {
+    enum TestInputType {
         IAM_JSON,
         TERRAFORM_PLAN_JSON
     }
@@ -1243,6 +1329,7 @@ class LauncherEngineExecutorTest {
             }
 
             Files.createDirectories(input);
+            Files.createDirectories(destination);
             String classEntry = mainClass.replace('.', '/') + ".class";
             Path jar = input.resolve("cloudattack-fixture.jar");
             java.util.jar.Manifest manifest = new java.util.jar.Manifest();
@@ -1295,6 +1382,36 @@ class LauncherEngineExecutorTest {
                 throw new IOException("Could not build the Windows executor fixture: " + Files.readString(log));
             }
             return null;
+        }
+    }
+
+    private static final class RunFixtureVersionCallable implements ControllerToAgentFileCallable<String> {
+        private static final long serialVersionUID = 1L;
+        private final String executable;
+
+        RunFixtureVersionCallable(String executable) {
+            this.executable = executable;
+        }
+
+        @Override
+        public String invoke(File workspace, VirtualChannel channel) throws IOException {
+            Process process = new ProcessBuilder(executable, "version")
+                    .directory(workspace)
+                    .redirectErrorStream(true)
+                    .start();
+            try {
+                if (!process.waitFor(10, TimeUnit.SECONDS)) {
+                    process.destroyForcibly();
+                    return "timed-out";
+                }
+            } catch (InterruptedException e) {
+                process.destroyForcibly();
+                Thread.currentThread().interrupt();
+                throw new IOException("Interrupted while probing the synthetic scanner fixture.", e);
+            }
+            String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+            return "exit=" + process.exitValue() + " output="
+                    + output.replaceAll("[\\r\\n]+", " ").trim();
         }
     }
 
