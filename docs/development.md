@@ -17,12 +17,12 @@ The Jenkins LTS, parent and BOM are pinned together. The plugin artifact ID `clo
 Use Java 21 and run:
 
 ```text
-mvn -B clean verify
+mvn -B clean verify "-Dcloudattack.test.engine=<absolute-path-to-v1.1.0-cli>"
 ```
 
-This must compile production and test code, execute unit and Jenkins Test Harness tests, run parent-managed static checks, and package `target/cloudattack.hpi`. Do not skip test, SpotBugs, or Spotless checks for qualification.
+The engine path is required for the real v1.1.0 integration regression. The CI workflow checks out the read-only Community v1.1.0 source tag, builds a platform CLI into the runner's temporary directory, and supplies that path to Maven. For a local run, set the property to a separately verified v1.1.0 CLI. This must compile production and test code, execute unit and Jenkins Test Harness tests, run parent-managed static checks, and package `target/cloudattack.hpi`. Do not skip test, SpotBugs, or Spotless checks for qualification.
 
-The Windows executor tests use a Java-only synthetic scanner packaged as a native app image by the JDK's `jpackage` on the Jenkins test agent. Linux retains its existing executable fixture. These are agent-side process tests, not real CloudAttack scans. The CI workflow runs the same full command on `ubuntu-latest` and `windows-latest`, and fails if any of the eleven executor tests are skipped.
+The Windows executor fixtures use a Java-only synthetic scanner packaged as a native app image by the JDK's `jpackage` on the Jenkins test agent; Linux retains its existing executable fixture. These cover adapter behavior without standing in for the real-engine regression, which invokes the pinned v1.1.0 CLI directly and through the Jenkins builder. The CI workflow runs the full command on `ubuntu-latest` and `windows-latest` and fails unless all 13 `LauncherEngineExecutorTest` cases execute without skips.
 
 ## Windows local Jenkins and agent demonstration
 

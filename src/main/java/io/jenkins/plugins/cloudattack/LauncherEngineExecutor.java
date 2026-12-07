@@ -26,6 +26,7 @@ import net.sf.json.JSONSerializer;
 /** Executes the reviewed CLI through the build's Jenkins Launcher on its assigned agent. */
 public final class LauncherEngineExecutor implements EngineExecutor {
     private static final int MAX_VERSION_OUTPUT_BYTES = 4096;
+    private static final int MAX_ENGINE_DIAGNOSTIC_BYTES = 8192;
     private static final Pattern VERSION_OUTPUT =
             Pattern.compile("cloudattack version ([^ ]+) \\(revision ([^,\\r\\n]+), built ([^)\\r\\n]+)\\)\\s*");
     private static final OutputStream DISCARD = new OutputStream() {
@@ -64,33 +65,38 @@ public final class LauncherEngineExecutor implements EngineExecutor {
 
         long deadline = System.nanoTime() + timeout.toNanos();
         FilePath policyConfig = null;
+        String phase = "input-validation";
         try {
             AgentFiles.validateInput(workspace, command.input().value());
+            phase = "executable-verification";
             AgentFiles.ExecutableInfo executable = AgentFiles.inspectExecutable(workspace, installation.executable());
             if (!installation.expectedSha256().equalsIgnoreCase(executable.sha256())) {
-                return error(-1);
+                return error(-1, "executable-identity-mismatch");
             }
             EnginePolicy policy = command.policy();
-            String baselinePath = policy.baselineFile() == null
-                    ? null
-                    : AgentFiles.inspectPolicyFile(
-                                    workspace, policy.policyDirectory(), policy.baselineFile(), policy.baselineSha256())
-                            .canonicalPath();
-            String exceptionsPath = policy.exceptionsFile() == null
-                    ? null
-                    : AgentFiles.inspectPolicyFile(
-                                    workspace,
-                                    policy.policyDirectory(),
-                                    policy.exceptionsFile(),
-                                    policy.exceptionsSha256())
-                            .canonicalPath();
+            String baselinePath = null;
+            if (policy.baselineFile() != null) {
+                phase = "baseline-validation";
+                baselinePath = AgentFiles.inspectPolicyFile(
+                                workspace, policy.policyDirectory(), policy.baselineFile(), policy.baselineSha256())
+                        .canonicalPath();
+            }
+            String exceptionsPath = null;
+            if (policy.exceptionsFile() != null) {
+                phase = "exception-validation";
+                exceptionsPath = AgentFiles.inspectPolicyFile(
+                                workspace, policy.policyDirectory(), policy.exceptionsFile(), policy.exceptionsSha256())
+                        .canonicalPath();
+            }
 
+            phase = "engine-version-check";
             LimitedCapture versionOutput = new LimitedCapture(maximumOutputBytes);
             int versionExit = launchAndWait(
                     launcher,
                     workspace,
                     List.of(executable.canonicalPath(), "version"),
                     versionOutput,
+                    DISCARD,
                     remainingMillis(deadline));
             if (versionExit == Integer.MIN_VALUE) {
                 return new EngineExecutionResult(EngineExecutionResult.Status.TIMED_OUT, -1, versionOutput.truncated());
@@ -99,29 +105,44 @@ public final class LauncherEngineExecutor implements EngineExecutor {
                     || versionOutput.truncated()
                     || !matchesExpectedVersion(versionOutput.asUtf8(), installation.expectedVersion())) {
                 return new EngineExecutionResult(
-                        EngineExecutionResult.Status.EXECUTION_ERROR, versionExit, versionOutput.truncated());
+                        EngineExecutionResult.Status.EXECUTION_ERROR,
+                        versionExit,
+                        versionOutput.truncated(),
+                        "engine-version-check-failed");
             }
 
             // Explicit config prevents a workspace .cloudattack.yml from affecting this scan.
+            phase = "policy-config-staging";
             policyConfig = workspace.createTextTempFile("cloudattack-policy-", ".yml", "version: 1\n", false);
             List<String> commandLine = new ArrayList<>();
             commandLine.add(executable.canonicalPath());
             commandLine.addAll(command.arguments(policyConfig.getRemote(), baselinePath, exceptionsPath));
             LimitedCapture reportOutput = new LimitedCapture(AgentFiles.MAX_REPORT_BYTES);
-            int scanExit = launchAndWait(launcher, workspace, commandLine, reportOutput, remainingMillis(deadline));
+            LimitedCapture engineDiagnostic = new LimitedCapture(MAX_ENGINE_DIAGNOSTIC_BYTES);
+            phase = "engine-scan-launch";
+            int scanExit = launchAndWait(
+                    launcher, workspace, commandLine, reportOutput, engineDiagnostic, remainingMillis(deadline));
             if (scanExit == Integer.MIN_VALUE) {
                 return new EngineExecutionResult(EngineExecutionResult.Status.TIMED_OUT, -1, false);
             }
             if (reportOutput.truncated()) {
                 return new EngineExecutionResult(EngineExecutionResult.Status.EXECUTION_ERROR, scanExit, true);
             }
-            if (scanExit == 2 || (scanExit != 0 && scanExit != 1)) {
-                return error(scanExit);
+            if (scanExit == 2) {
+                return new EngineExecutionResult(
+                        EngineExecutionResult.Status.EXECUTION_ERROR,
+                        scanExit,
+                        false,
+                        EngineDiagnostic.classify(engineDiagnostic.asUtf8()));
+            }
+            if (scanExit != 0 && scanExit != 1) {
+                return error(scanExit, "engine-exit-unsupported");
             }
 
+            phase = "engine-report-validation";
             ScanReport report = parseReport(reportOutput.bytes(), installation, command);
             if (report == null) {
-                return error(scanExit);
+                return error(scanExit, "engine-report-invalid");
             }
             if ("incomplete".equals(report.analysisStatus())
                     && policy.incompleteAnalysis() == EnginePolicy.IncompleteAnalysis.BLOCK) {
@@ -159,7 +180,7 @@ public final class LauncherEngineExecutor implements EngineExecutor {
             }
             return error(scanExit);
         } catch (IOException e) {
-            return error(-1);
+            return error(-1, phaseDiagnostic(phase));
         } finally {
             if (policyConfig != null) {
                 try {
@@ -193,6 +214,24 @@ public final class LauncherEngineExecutor implements EngineExecutor {
         return new EngineExecutionResult(EngineExecutionResult.Status.EXECUTION_ERROR, exitCode, false);
     }
 
+    private static EngineExecutionResult error(int exitCode, String diagnosticCode) {
+        return new EngineExecutionResult(EngineExecutionResult.Status.EXECUTION_ERROR, exitCode, false, diagnosticCode);
+    }
+
+    private static String phaseDiagnostic(String phase) {
+        return switch (phase) {
+            case "input-validation" -> "agent-input-validation-failed";
+            case "executable-verification" -> "trusted-executable-verification-failed";
+            case "baseline-validation" -> "trusted-baseline-validation-failed";
+            case "exception-validation" -> "trusted-exception-validation-failed";
+            case "engine-version-check" -> "engine-version-check-failed";
+            case "policy-config-staging" -> "policy-config-staging-failed";
+            case "engine-scan-launch" -> "engine-launch-failed";
+            case "engine-report-validation" -> "engine-report-invalid";
+            default -> "agent-execution-failed";
+        };
+    }
+
     private static long remainingMillis(long deadline) {
         long remaining = deadline - System.nanoTime();
         if (remaining <= 0) {
@@ -202,7 +241,12 @@ public final class LauncherEngineExecutor implements EngineExecutor {
     }
 
     private static int launchAndWait(
-            Launcher launcher, FilePath workspace, List<String> args, OutputStream stdout, long timeoutMillis)
+            Launcher launcher,
+            FilePath workspace,
+            List<String> args,
+            OutputStream stdout,
+            OutputStream stderr,
+            long timeoutMillis)
             throws IOException, InterruptedException {
         if (timeoutMillis <= 0) {
             return Integer.MIN_VALUE;
@@ -213,7 +257,7 @@ public final class LauncherEngineExecutor implements EngineExecutor {
                     .cmds(args)
                     .pwd(workspace)
                     .stdout(stdout)
-                    .stderr(DISCARD)
+                    .stderr(stderr)
                     .quiet(true)
                     .start();
             long started = System.nanoTime();

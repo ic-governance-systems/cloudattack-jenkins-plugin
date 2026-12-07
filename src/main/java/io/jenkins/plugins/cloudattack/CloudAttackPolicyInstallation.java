@@ -175,6 +175,10 @@ public final class CloudAttackPolicyInstallation extends ToolInstallation
 
     @Extension
     public static final class DescriptorImpl extends ToolDescriptor<CloudAttackPolicyInstallation> {
+        public DescriptorImpl() {
+            load();
+        }
+
         @Override
         public String getDisplayName() {
             return "CloudAttack Security Policy";
@@ -205,7 +209,9 @@ public final class CloudAttackPolicyInstallation extends ToolInstallation
         @Override
         public boolean configure(StaplerRequest2 req, JSONObject json) throws Descriptor.FormException {
             Jenkins.get().checkPermission(Jenkins.ADMINISTER);
-            return super.configure(req, json);
+            boolean configured = super.configure(req, json);
+            save();
+            return configured;
         }
 
         public FormValidation doCheckName(@QueryParameter String value) {

@@ -2,6 +2,8 @@ package io.jenkins.plugins.cloudattack;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -14,21 +16,224 @@ import hudson.slaves.DumbSlave;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
+import java.io.Serial;
+import java.io.Serializable;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import jenkins.agents.ControllerToAgentFileCallable;
 import jenkins.model.Jenkins;
+import net.sf.json.JSONArray;
+import net.sf.json.JSONObject;
+import net.sf.json.JSONSerializer;
+import org.htmlunit.html.HtmlElement;
+import org.htmlunit.html.HtmlInput;
+import org.htmlunit.html.HtmlPage;
+import org.htmlunit.html.HtmlSelect;
 import org.junit.jupiter.api.Test;
 import org.jvnet.hudson.test.JenkinsRule;
+import org.jvnet.hudson.test.JenkinsRule.WebClient;
 import org.jvnet.hudson.test.junit.jupiter.WithJenkins;
 
 @WithJenkins
 class LauncherEngineExecutorTest {
+    @Test
+    void toolsAndJobUiConfigurationSurvivesReloadAndRestartAndExecutesOnAgent(JenkinsRule j) throws Throwable {
+        DumbSlave agent = createAgent(j);
+        Fixture fixture = createFixture(
+                j, agent, "1.1.0", "valid", 0, "complete", "report-only", "passed", 0, 120, "HIGH", "block");
+        String fixtureSha256 = sha256(fixture.executable());
+        FilePath policyDirectory = agent.getRootPath().child("cloudattack-policy-ui-roundtrip");
+        policyDirectory.mkdirs();
+
+        FreeStyleProject missingInstallationJob = j.createFreeStyleProject("missing-installation-ui-regression");
+        missingInstallationJob.setAssignedNode(agent);
+        missingInstallationJob.getBuildersList().add(new CloudAttackBuilder("", "IAM_JSON", "iam.json"));
+        prepareWorkspace(agent, missingInstallationJob, fixture, "iam.json");
+        FreeStyleBuild missingInstallation = j.buildAndAssertStatus(Result.FAILURE, missingInstallationJob);
+        j.assertLogContains("configuration=installation-missing", missingInstallation);
+        assertFalse(missingInstallation.getLog().contains("execution=completed engineVersion="));
+
+        try (WebClient web = j.createWebClient()) {
+            web.getOptions().setJavaScriptEnabled(true);
+            HtmlPage toolsPage = web.goTo("configureTools/");
+            assertTrue(toolsPage.asNormalizedText().contains("CloudAttack Community CLI"));
+            assertTrue(toolsPage.asNormalizedText().contains("CloudAttack Security Policy"));
+
+            HtmlElement addCli = toolsPage.getFirstByXPath(
+                    "//*[self::button or self::a or self::input][contains(., 'Add CloudAttack Community CLI') or @value='Add CloudAttack Community CLI']");
+            assertNotNull(addCli, "CLI add control is present on the real global Tools page");
+            addCli.click();
+            web.waitForBackgroundJavaScript(3000);
+            toolsPage = currentPage(web, toolsPage);
+
+            HtmlElement addPolicy = toolsPage.getFirstByXPath(
+                    "//*[self::button or self::a or self::input][contains(., 'Add CloudAttack Security Policy') or @value='Add CloudAttack Security Policy']");
+            assertNotNull(addPolicy, "policy add control is present alongside the CLI tool");
+            addPolicy.click();
+            web.waitForBackgroundJavaScript(3000);
+            toolsPage = currentPage(web, toolsPage);
+
+            HtmlElement cliRow = toolsPage.getFirstByXPath(
+                    "//div[contains(@class,'repeated-chunk')][.//div[contains(@class,'jenkins-form-label') and normalize-space(.)='Installation name']]");
+            HtmlElement policyRow = toolsPage.getFirstByXPath(
+                    "//div[contains(@class,'repeated-chunk')][.//div[contains(@class,'jenkins-form-label') and normalize-space(.)='Policy name']]");
+            assertNotNull(cliRow, "CLI add control renders its fields");
+            assertNotNull(policyRow, "policy add control renders its fields");
+            assertEquals(5, cliRow.getByXPath(".//input").size(), "all five CLI fields render");
+            assertEquals(6, policyRow.getByXPath(".//input[@type='text']").size(), "policy fields render");
+            setInputs(cliRow, "ui-roundtrip-cli", fixture.executable().getRemote(), "1.1.0", fixtureSha256, "120");
+            setInputs(policyRow, "ui-roundtrip-policy", policyDirectory.getRemote(), "", "", "", "");
+            setSelected(policyRow, "mode", "report-only");
+            setSelected(policyRow, "minimumSeverity", "HIGH");
+            setSelected(policyRow, "incompleteAnalysis", "block");
+
+            HtmlElement saveTools = toolsPage.getFirstByXPath(
+                    "//button[@name='Submit' or normalize-space()='Save'] | //input[@name='Submit' or @value='Save']");
+            assertNotNull(saveTools, "real global Tools page has a save control");
+            saveTools.click();
+        }
+
+        CloudAttackToolInstallation savedCli = j.jenkins
+                .getDescriptorByType(CloudAttackToolInstallation.DescriptorImpl.class)
+                .findInstallation("ui-roundtrip-cli");
+        assertNotNull(savedCli, "CLI created through the global Tools page is saved");
+        assertEquals(fixture.executable().getRemote(), savedCli.getHome());
+        assertEquals("1.1.0", savedCli.getExpectedVersion());
+        assertEquals(fixtureSha256, savedCli.getExpectedSha256());
+        assertEquals(120, savedCli.getTimeoutSeconds());
+        CloudAttackPolicyInstallation savedPolicy = j.jenkins
+                .getDescriptorByType(CloudAttackPolicyInstallation.DescriptorImpl.class)
+                .findInstallation("ui-roundtrip-policy");
+        assertNotNull(savedPolicy, "policy created alongside the CLI is saved");
+
+        FreeStyleProject job = j.createFreeStyleProject("ui-roundtrip-execution");
+        job.setAssignedNode(agent);
+        job.getBuildersList().add(new CloudAttackBuilder("", "IAM_JSON", "iam.json"));
+        prepareWorkspace(agent, job, fixture, "iam.json");
+        FreeStyleProject legacyJob = j.createFreeStyleProject("caj2-legacy-job");
+        legacyJob.getBuildersList().add(new CloudAttackBuilder("ui-roundtrip-cli", "IAM_JSON", "iam.json"));
+
+        try (WebClient web = j.createWebClient()) {
+            web.getOptions().setJavaScriptEnabled(true);
+            HtmlPage toolsPage = web.goTo("configureTools/");
+            HtmlElement cliRow = toolsPage.getFirstByXPath(
+                    "//div[contains(@class,'repeated-chunk')][.//div[contains(@class,'jenkins-form-label') and normalize-space(.)='Installation name']]");
+            HtmlElement policyRow = toolsPage.getFirstByXPath(
+                    "//div[contains(@class,'repeated-chunk')][.//div[contains(@class,'jenkins-form-label') and normalize-space(.)='Policy name']]");
+            assertNotNull(cliRow, "saved global CLI row renders after reload");
+            assertNotNull(policyRow, "saved global policy row renders after reload");
+            assertInputs(cliRow, "ui-roundtrip-cli", fixture.executable().getRemote(), "1.1.0", fixtureSha256, "120");
+            assertInputs(policyRow, "ui-roundtrip-policy", policyDirectory.getRemote(), "", "", "", "");
+            assertSelected(policyRow, "mode", "report-only");
+            assertSelected(policyRow, "minimumSeverity", "HIGH");
+            assertSelected(policyRow, "incompleteAnalysis", "block");
+
+            HtmlPage jobPage = web.goTo("job/ui-roundtrip-execution/configure");
+            web.waitForBackgroundJavaScript(3000);
+            HtmlSelect cliPicker = jobPage.getFirstByXPath("//select[contains(@name, 'installationName')]");
+            HtmlSelect policyPicker = jobPage.getFirstByXPath("//select[contains(@name, 'policyInstallationName')]");
+            HtmlSelect inputTypePicker = jobPage.getFirstByXPath("//select[contains(@name, 'inputType')]");
+            assertContainsOption(cliPicker, "ui-roundtrip-cli");
+            assertContainsOption(policyPicker, "ui-roundtrip-policy");
+            assertContainsOption(inputTypePicker, "IAM_JSON");
+            cliPicker.getOptionByValue("ui-roundtrip-cli").setSelected(true);
+            policyPicker.getOptionByValue("ui-roundtrip-policy").setSelected(true);
+            inputTypePicker.getOptionByValue("IAM_JSON").setSelected(true);
+            HtmlInput inputPath = jobPage.getFirstByXPath("//input[contains(@name, 'inputPath')]");
+            assertNotNull(inputPath, "workspace-relative input field renders");
+            inputPath.setValueAttribute("iam.json");
+
+            HtmlElement saveJob = jobPage.getFirstByXPath(
+                    "//button[@name='Submit' or normalize-space()='Save'] | //input[@name='Submit' or @value='Save']");
+            assertNotNull(saveJob, "job configuration save control is present");
+            saveJob.click();
+            jobPage = web.goTo("job/ui-roundtrip-execution/configure");
+            web.waitForBackgroundJavaScript(3000);
+            assertSelected(jobPage, "installationName", "ui-roundtrip-cli");
+            assertSelected(jobPage, "policyInstallationName", "ui-roundtrip-policy");
+            assertSelected(jobPage, "inputType", "IAM_JSON");
+            assertEquals(
+                    "iam.json",
+                    jobPage.<HtmlInput>getFirstByXPath("//input[contains(@name, 'inputPath')]")
+                            .getValueAttribute());
+
+            HtmlPage legacyJobPage = web.goTo("job/caj2-legacy-job/configure");
+            web.waitForBackgroundJavaScript(3000);
+            assertSelected(legacyJobPage, "installationName", "ui-roundtrip-cli");
+            assertSelected(legacyJobPage, "policyInstallationName", "");
+            HtmlElement saveLegacyJob = legacyJobPage.getFirstByXPath(
+                    "//button[@name='Submit' or normalize-space()='Save'] | //input[@name='Submit' or @value='Save']");
+            assertNotNull(saveLegacyJob, "legacy CAJ2 job configuration can be saved in the current UI");
+            saveLegacyJob.click();
+            legacyJobPage = web.goTo("job/caj2-legacy-job/configure");
+            web.waitForBackgroundJavaScript(3000);
+            assertSelected(legacyJobPage, "installationName", "ui-roundtrip-cli");
+            assertSelected(legacyJobPage, "policyInstallationName", "");
+        }
+
+        CloudAttackBuilder persistedBuilder = job.getBuildersList().get(CloudAttackBuilder.class);
+        assertEquals("ui-roundtrip-cli", persistedBuilder.getInstallationName());
+        assertEquals("ui-roundtrip-policy", persistedBuilder.getPolicyInstallationName());
+        assertEquals("IAM_JSON", persistedBuilder.getInputType());
+        assertEquals("iam.json", persistedBuilder.getInputPath());
+
+        j.restart();
+
+        CloudAttackToolInstallation restartedCli = Jenkins.get()
+                .getDescriptorByType(CloudAttackToolInstallation.DescriptorImpl.class)
+                .findInstallation("ui-roundtrip-cli");
+        CloudAttackPolicyInstallation restartedPolicy = Jenkins.get()
+                .getDescriptorByType(CloudAttackPolicyInstallation.DescriptorImpl.class)
+                .findInstallation("ui-roundtrip-policy");
+        assertNotNull(restartedCli, "global CLI installation survives controller restart");
+        assertNotNull(restartedPolicy, "global policy installation survives controller restart");
+        FreeStyleProject restartedJob =
+                Jenkins.get().getItemByFullName("ui-roundtrip-execution", FreeStyleProject.class);
+        assertNotNull(restartedJob, "job survives controller restart");
+        CloudAttackBuilder restartedBuilder = restartedJob.getBuildersList().get(CloudAttackBuilder.class);
+        assertEquals("ui-roundtrip-cli", restartedBuilder.getInstallationName());
+        assertEquals("ui-roundtrip-policy", restartedBuilder.getPolicyInstallationName());
+        assertEquals("IAM_JSON", restartedBuilder.getInputType());
+        assertEquals("iam.json", restartedBuilder.getInputPath());
+        FreeStyleProject restartedLegacyJob =
+                Jenkins.get().getItemByFullName("caj2-legacy-job", FreeStyleProject.class);
+        assertNotNull(restartedLegacyJob, "legacy CAJ2 job survives controller restart");
+        CloudAttackBuilder restartedLegacyBuilder =
+                restartedLegacyJob.getBuildersList().get(CloudAttackBuilder.class);
+        assertEquals("ui-roundtrip-cli", restartedLegacyBuilder.getInstallationName());
+        assertNull(restartedLegacyBuilder.getPolicyInstallationName(), "CAJ2 jobs retain built-in policy defaults");
+        assertEquals("IAM_JSON", restartedLegacyBuilder.getInputType());
+        assertEquals("iam.json", restartedLegacyBuilder.getInputPath());
+
+        try (WebClient web = j.createWebClient()) {
+            web.getOptions().setJavaScriptEnabled(true);
+            HtmlPage toolsPage = web.goTo("configureTools/");
+            HtmlElement cliRow = toolsPage.getFirstByXPath(
+                    "//div[contains(@class,'repeated-chunk')][.//div[contains(@class,'jenkins-form-label') and normalize-space(.)='Installation name']]");
+            HtmlElement policyRow = toolsPage.getFirstByXPath(
+                    "//div[contains(@class,'repeated-chunk')][.//div[contains(@class,'jenkins-form-label') and normalize-space(.)='Policy name']]");
+            assertInputs(cliRow, "ui-roundtrip-cli", fixture.executable().getRemote(), "1.1.0", fixtureSha256, "120");
+            assertInputs(policyRow, "ui-roundtrip-policy", policyDirectory.getRemote(), "", "", "", "");
+
+            HtmlPage jobPage = web.goTo("job/ui-roundtrip-execution/configure");
+            assertSelected(jobPage, "installationName", "ui-roundtrip-cli");
+            assertSelected(jobPage, "policyInstallationName", "ui-roundtrip-policy");
+        }
+
+        FreeStyleBuild executed = j.buildAndAssertStatus(Result.SUCCESS, restartedJob);
+        j.assertLogContains("execution=completed engineVersion=1.1.0 analysis=complete findings=0", executed);
+        j.assertLogContains("policy=ui-roundtrip-policy policyMode=report-only", executed);
+    }
+
     @Test
     void assignedAgentExecutesIamAndTerraformInputsWithSanitizedOutput(JenkinsRule j) throws Exception {
         DumbSlave agent = createAgent(j);
@@ -107,12 +312,57 @@ class LauncherEngineExecutorTest {
                 runBuild(j, agent, TestInputType.IAM_JSON, "iam.json", fixture, Result.SUCCESS, "pinned-policy");
         assertEquals(Result.SUCCESS, accepted.getResult());
 
+        baseline.write("{\"version\":1,\"entries\":[{\"id\":\"tampered\"}]}", "UTF-8");
+        FreeStyleBuild baselineTampered =
+                runBuild(j, agent, TestInputType.IAM_JSON, "iam.json", fixture, Result.FAILURE, "pinned-policy");
+        j.assertLogContains("engineDiagnostic=trusted-baseline-validation-failed", baselineTampered);
+        assertFalse(baselineTampered.getLog().contains("tampered"));
+
+        baseline.write("{\"version\":1,\"entries\":[]}", "UTF-8");
         configurePolicy(
                 j, agent, "pinned-policy", "report-only", "HIGH", "block", "baseline.json", "0".repeat(64), null, null);
-        FreeStyleBuild rejected =
+        FreeStyleBuild baselineDigestMismatch =
                 runBuild(j, agent, TestInputType.IAM_JSON, "iam.json", fixture, Result.FAILURE, "pinned-policy");
-        assertEquals(Result.FAILURE, rejected.getResult());
-        j.assertLogContains("execution=error exitCode=-1", rejected);
+        assertEquals(Result.FAILURE, baselineDigestMismatch.getResult());
+        j.assertLogContains("execution=error exitCode=-1", baselineDigestMismatch);
+        j.assertLogContains("engineDiagnostic=trusted-baseline-validation-failed", baselineDigestMismatch);
+
+        FilePath exceptions = directory.child("exceptions.json");
+        exceptions.write("{\"version\":1,\"exceptions\":[]}", "UTF-8");
+        String exceptionsSha = sha256(exceptions);
+        configurePolicy(
+                j,
+                agent,
+                "pinned-policy",
+                "report-only",
+                "HIGH",
+                "block",
+                null,
+                null,
+                "exceptions.json",
+                exceptionsSha);
+        exceptions.write("{\"version\":1,\"exceptions\":[{\"reason\":\"tampered\"}]}", "UTF-8");
+        FreeStyleBuild exceptionTampered =
+                runBuild(j, agent, TestInputType.IAM_JSON, "iam.json", fixture, Result.FAILURE, "pinned-policy");
+        j.assertLogContains("engineDiagnostic=trusted-exception-validation-failed", exceptionTampered);
+        assertFalse(exceptionTampered.getLog().contains("tampered"));
+
+        configurePolicy(
+                j,
+                agent,
+                "pinned-policy",
+                "report-only",
+                "HIGH",
+                "block",
+                null,
+                null,
+                "missing-exceptions.json",
+                "a".repeat(64));
+        FreeStyleBuild exceptionMissing =
+                runBuild(j, agent, TestInputType.IAM_JSON, "iam.json", fixture, Result.FAILURE, "pinned-policy");
+        j.assertLogContains("execution=error exitCode=-1", exceptionMissing);
+        j.assertLogContains("engineDiagnostic=trusted-exception-validation-failed", exceptionMissing);
+        assertFalse(exceptionMissing.getLog().contains("missing-exceptions.json"));
     }
 
     @Test
@@ -278,6 +528,206 @@ class LauncherEngineExecutorTest {
         assertEquals(Result.ABORTED, build.getResult());
     }
 
+    @Test
+    void realV110EngineStrictExceptionsAndMisboundBaselineAreDiagnosed(JenkinsRule j) throws Exception {
+        String configuredEngine = System.getProperty("cloudattack.test.engine");
+        assertNotNull(configuredEngine, "Set -Dcloudattack.test.engine to the platform's v1.1.0 CLI binary.");
+        File localEngine = new File(configuredEngine);
+        assertTrue(localEngine.isFile(), "The configured v1.1.0 CLI binary must exist.");
+
+        DumbSlave agent = createAgent(j);
+        FilePath executable = agent.getRootPath()
+                .child("cloudattack-real-engine")
+                .child(agent.toComputer().isUnix() ? "cloudattack" : "cloudattack.exe");
+        executable.getParent().mkdirs();
+        try (InputStream source = Files.newInputStream(localEngine.toPath());
+                OutputStream target = executable.write()) {
+            source.transferTo(target);
+        }
+        if (agent.toComputer().isUnix()) {
+            executable.chmod(0755);
+        }
+        configureInstallation(j, "real-engine-v110", executable.getRemote(), "1.1.0", sha256(executable), 120);
+
+        FilePath policyDirectory = agent.getRootPath().child("cloudattack-policy-real-engine-strict");
+        policyDirectory.mkdirs();
+        configurePolicy(j, agent, "real-engine-strict", "all", "LOW", "block", null, null, null, null);
+        FreeStyleProject job = j.createFreeStyleProject("real-engine-strict-policy");
+        job.setAssignedNode(agent);
+        configureBuilderThroughUi(
+                j, job.getName(), "real-engine-v110", "real-engine-strict", "IAM_JSON", "iam-policy.json");
+
+        FilePath workspace = agent.getWorkspaceFor(job);
+        workspace.mkdirs();
+        // Source: cloudattack-community v1.1.0 examples/iam.json at commit 9586aa2f8de4384cd915946ffe42acc2bffae3ff.
+        try (InputStream resource = getClass().getResourceAsStream("real-engine-iam.json")) {
+            assertNotNull(resource, "The pinned v1.1.0 IAM example is on the test classpath.");
+            try (OutputStream target = workspace.child("iam-policy.json").write()) {
+                resource.transferTo(target);
+            }
+        }
+        FilePath config = workspace.createTextTempFile("cloudattack-policy-", ".yml", "version: 1\n", false);
+
+        try {
+            configurePolicy(j, agent, "real-engine-strict", "all", "LOW", "block", null, null, null, null);
+            EngineRun directWithoutExceptions =
+                    directEngineRun(executable, workspace, config, policyDirectory, null, null);
+            assertEquals(1, directWithoutExceptions.exitCode());
+            JSONObject blockedReport = engineReport(directWithoutExceptions.stdout());
+            assertEquals("complete", blockedReport.getJSONObject("analysis").getString("status"));
+            assertEquals("blocked", blockedReport.getJSONObject("gate").getString("decision"));
+            assertTrue(blockedReport.getJSONArray("findings").size() > 0);
+
+            FreeStyleBuild blocked = j.buildAndAssertStatus(Result.FAILURE, job);
+            j.assertLogContains("execution=completed analysis=complete", blocked);
+            j.assertLogContains("gateDecision=blocked exitCode=1", blocked);
+            assertFalse(blocked.getLog().contains("engineDiagnostic="));
+
+            FilePath validExceptions = policyDirectory.child("caj3-valid-exceptions.json");
+            validExceptions.write(engineExceptions(blockedReport, Instant.now().plus(90, ChronoUnit.DAYS)), "UTF-8");
+            String validDigest = sha256(validExceptions);
+            configurePolicy(
+                    j,
+                    agent,
+                    "real-engine-strict",
+                    "all",
+                    "LOW",
+                    "block",
+                    null,
+                    null,
+                    "caj3-valid-exceptions.json",
+                    validDigest);
+            EngineRun directWithExceptions =
+                    directEngineRun(executable, workspace, config, policyDirectory, null, "caj3-valid-exceptions.json");
+            assertEquals(0, directWithExceptions.exitCode());
+            JSONObject passedReport = engineReport(directWithExceptions.stdout());
+            assertEquals("passed", passedReport.getJSONObject("gate").getString("decision"));
+            assertTrue(passedReport.getJSONArray("findings").stream()
+                    .map(JSONObject.class::cast)
+                    .allMatch(finding -> "excepted".equals(finding.optString("gate_outcome"))));
+
+            FreeStyleBuild passed = j.buildAndAssertStatus(Result.SUCCESS, job);
+            j.assertLogContains("execution=completed engineVersion=1.1.0 analysis=complete", passed);
+            j.assertLogContains("policyMode=all minimumSeverity=LOW", passed);
+            j.assertLogContains("gateDecision=passed exitCode=0", passed);
+
+            FilePath expiredExceptions = policyDirectory.child("caj3-expired-exceptions.json");
+            expiredExceptions.write(engineExceptions(blockedReport, Instant.parse("2000-01-01T00:00:00Z")), "UTF-8");
+            String expiredDigest = sha256(expiredExceptions);
+            configurePolicy(
+                    j,
+                    agent,
+                    "real-engine-strict",
+                    "all",
+                    "LOW",
+                    "block",
+                    null,
+                    null,
+                    "caj3-expired-exceptions.json",
+                    expiredDigest);
+            EngineRun directExpired = directEngineRun(
+                    executable, workspace, config, policyDirectory, null, "caj3-expired-exceptions.json");
+            assertEquals(2, directExpired.exitCode());
+            assertTrue(directExpired.stderr().contains("expired at the evaluation time"));
+
+            FreeStyleBuild expired = j.buildAndAssertStatus(Result.FAILURE, job);
+            j.assertLogContains("engineDiagnostic=expired-exception", expired);
+            j.assertLogContains("execution=error exitCode=2", expired);
+            for (Object finding : blockedReport.getJSONArray("findings")) {
+                assertFalse(
+                        expired.getLog().contains(((JSONObject) finding).getString("finding_id")),
+                        "finding identities must not enter Jenkins logs");
+            }
+            assertFalse(expired.getLog().contains("Approved temporary real-engine regression test exception"));
+
+            configurePolicy(
+                    j,
+                    agent,
+                    "real-engine-strict",
+                    "all",
+                    "LOW",
+                    "block",
+                    "caj3-valid-exceptions.json",
+                    validDigest,
+                    null,
+                    null);
+            EngineRun directMisboundException =
+                    directEngineRun(executable, workspace, config, policyDirectory, "caj3-valid-exceptions.json", null);
+            assertEquals(2, directMisboundException.exitCode());
+            assertTrue(
+                    directMisboundException.stderr().contains("baseline is malformed or contains unsupported fields"));
+
+            FreeStyleBuild misbound = j.buildAndAssertStatus(Result.FAILURE, job);
+            j.assertLogContains("engineDiagnostic=invalid-baseline-file", misbound);
+            j.assertLogContains("execution=error exitCode=2", misbound);
+            assertFalse(misbound.getLog().contains("baseline is malformed"));
+        } finally {
+            if (config.exists()) {
+                config.delete();
+            }
+        }
+    }
+
+    private static EngineRun directEngineRun(
+            FilePath executable,
+            FilePath workspace,
+            FilePath config,
+            FilePath policyDirectory,
+            String baselineFile,
+            String exceptionsFile)
+            throws IOException, InterruptedException {
+        List<String> arguments = new ArrayList<>(List.of(
+                executable.getRemote(),
+                "scan",
+                "--input",
+                "iam-policy.json",
+                "--format",
+                "json",
+                "--config",
+                config.getRemote(),
+                "--mode",
+                "all",
+                "--minimum-severity",
+                "low",
+                "--incomplete-analysis",
+                "block",
+                "--redact-sensitive=true"));
+        if (baselineFile != null) {
+            arguments.add("--baseline");
+            arguments.add(policyDirectory.child(baselineFile).getRemote());
+        }
+        if (exceptionsFile != null) {
+            arguments.add("--exceptions");
+            arguments.add(policyDirectory.child(exceptionsFile).getRemote());
+        }
+        return workspace.act(new DirectEngineCallable(arguments));
+    }
+
+    private static JSONObject engineReport(String json) {
+        Object parsed = JSONSerializer.toJSON(json);
+        assertTrue(parsed instanceof JSONObject, "The v1.1.0 CLI returned a JSON report.");
+        return (JSONObject) parsed;
+    }
+
+    private static String engineExceptions(JSONObject report, Instant expiry) {
+        JSONArray entries = new JSONArray();
+        for (Object value : report.getJSONArray("findings")) {
+            JSONObject finding = (JSONObject) value;
+            String findingId = finding.optString("finding_id");
+            assertFalse(findingId.isBlank(), "v1.1.0 reports a stable finding identity for exception tests.");
+            JSONObject exception = new JSONObject();
+            exception.element("finding_id", findingId);
+            exception.element("reason", "Approved temporary real-engine regression test exception.");
+            exception.element(
+                    "expires_at", expiry.truncatedTo(ChronoUnit.SECONDS).toString());
+            entries.add(exception);
+        }
+        JSONObject document = new JSONObject();
+        document.element("version", 1);
+        document.element("exceptions", entries);
+        return document.toString() + "\n";
+    }
+
     private static DumbSlave createAgent(JenkinsRule j) throws Exception {
         return j.createOnlineSlave();
     }
@@ -394,6 +844,43 @@ class LauncherEngineExecutorTest {
             String minimumSeverity,
             String incompletePolicy)
             throws Exception {
+        Fixture fixture = createFixture(
+                j,
+                agent,
+                version,
+                mode,
+                exitCode,
+                analysis,
+                gateMode,
+                decision,
+                findings,
+                timeoutSeconds,
+                minimumSeverity,
+                incompletePolicy);
+        configureInstallation(
+                j,
+                "approved-v1",
+                fixture.executable().getRemote(),
+                "1.1.0",
+                sha256(fixture.executable()),
+                timeoutSeconds);
+        return fixture;
+    }
+
+    private static Fixture createFixture(
+            JenkinsRule j,
+            DumbSlave agent,
+            String version,
+            String mode,
+            int exitCode,
+            String analysis,
+            String gateMode,
+            String decision,
+            int findings,
+            int timeoutSeconds,
+            String minimumSeverity,
+            String incompletePolicy)
+            throws Exception {
         FilePath executable;
         String sha;
         if (agent.toComputer().isUnix()) {
@@ -408,7 +895,6 @@ class LauncherEngineExecutorTest {
             executable = createWindowsFixtureExecutable(agent);
             sha = sha256(executable);
         }
-        configureInstallation(j, "approved-v1", executable.getRemote(), "1.1.0", sha, timeoutSeconds);
         return new Fixture(
                 executable,
                 version,
@@ -420,6 +906,103 @@ class LauncherEngineExecutorTest {
                 findings,
                 minimumSeverity,
                 incompletePolicy);
+    }
+
+    private static void prepareWorkspace(DumbSlave agent, FreeStyleProject job, Fixture fixture, String inputPath)
+            throws Exception {
+        FilePath workspace = agent.getWorkspaceFor(job);
+        workspace.mkdirs();
+        workspace.child(inputPath).write("{}", "UTF-8");
+        if (fixture != null && !agent.toComputer().isUnix()) {
+            workspace.child(".cloudattack-fixture.properties").write(fixture.properties(), "UTF-8");
+        }
+    }
+
+    private static HtmlPage currentPage(WebClient web, HtmlPage previous) {
+        return web.getCurrentWindow().getEnclosedPage() instanceof HtmlPage current ? current : previous;
+    }
+
+    private static void setInputs(HtmlElement row, String... values) {
+        List<HtmlInput> inputs =
+                row.getByXPath(".//input").stream().map(HtmlInput.class::cast).toList();
+        assertEquals(values.length, inputs.size());
+        for (int index = 0; index < values.length; index++) {
+            inputs.get(index).setValueAttribute(values[index]);
+        }
+    }
+
+    private static void assertInputs(HtmlElement row, String... values) {
+        List<HtmlInput> inputs =
+                row.getByXPath(".//input").stream().map(HtmlInput.class::cast).toList();
+        assertEquals(values.length, inputs.size());
+        for (int index = 0; index < values.length; index++) {
+            assertEquals(values[index], inputs.get(index).getValueAttribute(), "persisted field index " + index);
+        }
+    }
+
+    private static void setSelected(HtmlElement row, String field, String value) {
+        HtmlSelect select = row.getFirstByXPath(".//select[contains(@name, '" + field + "')]");
+        assertNotNull(select);
+        select.getOptionByValue(value).setSelected(true);
+    }
+
+    private static void configureBuilderThroughUi(
+            JenkinsRule j, String jobName, String installation, String policy, String inputType, String inputPath)
+            throws Exception {
+        try (WebClient web = j.createWebClient()) {
+            web.getOptions().setJavaScriptEnabled(true);
+            HtmlPage page = web.goTo("job/" + jobName + "/configure");
+            HtmlElement addBuildStep =
+                    page.getFirstByXPath("//*[self::button or self::a][normalize-space(.)='Add build step']");
+            assertNotNull(addBuildStep, "job configuration exposes Add build step");
+            addBuildStep.click();
+            web.waitForBackgroundJavaScript(1000);
+            page = currentPage(web, page);
+
+            HtmlElement cloudAttack =
+                    page.getFirstByXPath("//*[self::button or self::a][normalize-space(.)='CloudAttack Security']");
+            assertNotNull(cloudAttack, "Add build step offers CloudAttack Security");
+            cloudAttack.click();
+            web.waitForBackgroundJavaScript(1000);
+            page = currentPage(web, page);
+
+            setSelected(page, "installationName", installation);
+            setSelected(page, "policyInstallationName", policy);
+            setSelected(page, "inputType", inputType);
+            HtmlInput input = page.getFirstByXPath("//input[contains(@name, 'inputPath')]");
+            assertNotNull(input, "CloudAttack input path field renders");
+            input.setValueAttribute(inputPath);
+            HtmlElement save = page.getFirstByXPath(
+                    "//button[@name='Submit' or normalize-space()='Save'] | //input[@name='Submit' or @value='Save']");
+            assertNotNull(save, "job configuration has a save control");
+            save.click();
+        }
+    }
+
+    private static void setSelected(HtmlPage page, String field, String value) {
+        HtmlSelect select = page.getFirstByXPath("//select[contains(@name, '" + field + "')]");
+        assertNotNull(select, "missing job field " + field);
+        select.getOptionByValue(value).setSelected(true);
+    }
+
+    private static void assertContainsOption(HtmlSelect select, String value) {
+        assertTrue(
+                select.getOptions().stream().anyMatch(option -> value.equals(option.getValueAttribute())),
+                "missing selector option " + value + ": " + select.asXml());
+    }
+
+    private static void assertSelected(HtmlPage page, String field, String value) {
+        HtmlSelect select = page.getFirstByXPath("//select[contains(@name, '" + field + "')]");
+        assertTrue(
+                select.getSelectedOptions().stream().anyMatch(option -> value.equals(option.getValueAttribute())),
+                "field did not persist: " + field);
+    }
+
+    private static void assertSelected(HtmlElement row, String field, String value) {
+        HtmlSelect select = row.getFirstByXPath(".//select[contains(@name, '" + field + "')]");
+        assertTrue(
+                select.getSelectedOptions().stream().anyMatch(option -> value.equals(option.getValueAttribute())),
+                "field did not persist: " + field);
     }
 
     private static void configurePolicy(
@@ -728,5 +1311,52 @@ class LauncherEngineExecutorTest {
             Files.deleteIfExists(workspace.toPath().resolve(linkName));
             return null;
         }
+    }
+
+    private static final class DirectEngineCallable implements ControllerToAgentFileCallable<EngineRun> {
+        @Serial
+        private static final long serialVersionUID = 1L;
+
+        private final List<String> arguments;
+
+        DirectEngineCallable(List<String> arguments) {
+            this.arguments = List.copyOf(arguments);
+        }
+
+        @Override
+        public EngineRun invoke(File workspace, VirtualChannel channel) throws IOException {
+            File stdout = File.createTempFile("cloudattack-direct-", ".stdout", workspace);
+            File stderr = File.createTempFile("cloudattack-direct-", ".stderr", workspace);
+            try {
+                Process process = new ProcessBuilder(arguments)
+                        .directory(workspace)
+                        .redirectOutput(stdout)
+                        .redirectError(stderr)
+                        .start();
+                try {
+                    if (!process.waitFor(60, TimeUnit.SECONDS)) {
+                        process.destroyForcibly();
+                        process.waitFor();
+                        throw new IOException("Direct engine regression command timed out.");
+                    }
+                } catch (InterruptedException e) {
+                    process.destroyForcibly();
+                    Thread.currentThread().interrupt();
+                    throw new IOException("Direct engine regression command was interrupted.", e);
+                }
+                return new EngineRun(
+                        process.exitValue(),
+                        Files.readString(stdout.toPath(), StandardCharsets.UTF_8),
+                        Files.readString(stderr.toPath(), StandardCharsets.UTF_8));
+            } finally {
+                Files.deleteIfExists(stdout.toPath());
+                Files.deleteIfExists(stderr.toPath());
+            }
+        }
+    }
+
+    private record EngineRun(int exitCode, String stdout, String stderr) implements Serializable {
+        @Serial
+        private static final long serialVersionUID = 1L;
     }
 }

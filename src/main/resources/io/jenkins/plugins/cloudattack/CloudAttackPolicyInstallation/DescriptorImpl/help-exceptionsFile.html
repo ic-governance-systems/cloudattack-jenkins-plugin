@@ -1,5 +1,7 @@
 <div>
   Optional exception JSON file name inside the trusted policy directory. Pin
-  its SHA-256. CloudAttack validates each exception reason and future RFC3339
-  expiry; invalid or expired exceptions fail the scan closed.
+  its SHA-256 in the Expected exception SHA-256 field. Put exception documents
+  in these Exception fields, not in the Baseline fields: the engine parses the
+  two file types separately. CloudAttack validates each exception reason and
+  future RFC3339 expiry; invalid or expired exceptions fail the scan closed.
 </div>

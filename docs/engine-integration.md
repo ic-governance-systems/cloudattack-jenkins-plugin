@@ -43,7 +43,7 @@ The CLI default discovers .cloudattack.yml; policy can also be selected with --c
 
 ## Failure and incomplete-analysis handling
 
-Exit 0 is only an engine-completed result; exit 1 is a gate block; exit 2 is an execution/input/configuration error. The Jenkins adapter must preserve all three states and any timeout/cancellation. It must never map “engine unavailable,” a missing report, malformed output, or an incomplete invocation to a passing scan.
+Exit 0 is only an engine-completed result; exit 1 is a gate block; exit 2 is an execution/input/configuration error. The Jenkins adapter must preserve all three states and any timeout/cancellation. It must never map “engine unavailable,” a missing report, malformed output, or an incomplete invocation to a passing scan. For an engine exit 2, the console may show a fixed `engineDiagnostic` code such as `invalid-baseline-file`, `invalid-exception-file`, or `expired-exception`. Agent-side validation and launch failures also use fixed codes such as `agent-input-validation-failed` or `trusted-exception-validation-failed`. These codes classify the engine's stderr or identify the failing adapter phase without exposing raw paths, exception IDs, reasons, or input values. Configure exception documents and their digest in the Exception fields; putting one in the Baseline fields causes the engine to reject the baseline document.
 
 The default incomplete-analysis behavior blocks. An explicit report policy can pass incompleteness only as configured by trusted policy. It does not make invalid input or scanner failures successful. Unknown or malformed security-critical Terraform facts can lead to explicit analysis errors or incomplete findings; do not silently reinterpret them as safe.
 

@@ -18,9 +18,14 @@ public final class EngineExecutionResult {
     private final String analysisStatus;
     private final String gateMode;
     private final String gateDecision;
+    private final String diagnosticCode;
 
     public EngineExecutionResult(Status status, int exitCode, boolean outputTruncated) {
-        this(status, exitCode, outputTruncated, -1, "", "", "", "");
+        this(status, exitCode, outputTruncated, -1, "", "", "", "", "");
+    }
+
+    public EngineExecutionResult(Status status, int exitCode, boolean outputTruncated, String diagnosticCode) {
+        this(status, exitCode, outputTruncated, -1, "", "", "", "", diagnosticCode);
     }
 
     public EngineExecutionResult(
@@ -32,6 +37,28 @@ public final class EngineExecutionResult {
             String analysisStatus,
             String gateMode,
             String gateDecision) {
+        this(
+                status,
+                exitCode,
+                outputTruncated,
+                findingCount,
+                engineVersion,
+                analysisStatus,
+                gateMode,
+                gateDecision,
+                "");
+    }
+
+    private EngineExecutionResult(
+            Status status,
+            int exitCode,
+            boolean outputTruncated,
+            int findingCount,
+            String engineVersion,
+            String analysisStatus,
+            String gateMode,
+            String gateDecision,
+            String diagnosticCode) {
         this.status = status;
         this.exitCode = exitCode;
         this.outputTruncated = outputTruncated;
@@ -40,6 +67,7 @@ public final class EngineExecutionResult {
         this.analysisStatus = analysisStatus;
         this.gateMode = gateMode;
         this.gateDecision = gateDecision;
+        this.diagnosticCode = diagnosticCode == null ? "" : diagnosticCode;
     }
 
     public Status status() {
@@ -73,5 +101,10 @@ public final class EngineExecutionResult {
 
     public String gateDecision() {
         return gateDecision;
+    }
+
+    /** A fixed, sanitized reason code; raw engine diagnostics are never retained. */
+    public String diagnosticCode() {
+        return diagnosticCode;
     }
 }

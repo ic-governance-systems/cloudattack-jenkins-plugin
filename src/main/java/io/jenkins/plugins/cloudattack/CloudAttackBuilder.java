@@ -73,11 +73,32 @@ public final class CloudAttackBuilder extends Builder implements SimpleBuildStep
             failClosed(listener, "execution=controller-rejected", "CloudAttack scans must run on a build agent.");
             return;
         }
-        if (workspace == null || installationName == null || inputPath == null || inputType == null) {
+        if (workspace == null) {
             failClosed(
                     listener,
-                    "configuration=incomplete",
-                    "CloudAttack configuration is incomplete. Select a trusted installation, input type, and workspace-relative input.");
+                    "configuration=workspace-unavailable",
+                    "CloudAttack requires an assigned build workspace.");
+            return;
+        }
+        if (installationName == null) {
+            failClosed(
+                    listener,
+                    "configuration=installation-missing",
+                    "CloudAttack trusted CLI installation is not selected. Choose an administrator-managed installation in the job configuration.");
+            return;
+        }
+        if (inputType == null) {
+            failClosed(
+                    listener,
+                    "configuration=input-type-missing",
+                    "CloudAttack input type is not selected. Choose a supported input type in the job configuration.");
+            return;
+        }
+        if (inputPath == null) {
+            failClosed(
+                    listener,
+                    "configuration=input-path-missing",
+                    "CloudAttack workspace-relative input path is missing. Set the input path in the job configuration.");
             return;
         }
 
@@ -200,6 +221,9 @@ public final class CloudAttackBuilder extends Builder implements SimpleBuildStep
                         listener, "execution=timeout", "CloudAttack scan timed out; no successful scan was recorded.");
             }
             case EXECUTION_ERROR -> {
+                if (!result.diagnosticCode().isBlank()) {
+                    listener.getLogger().println("CloudAttack engineDiagnostic=" + result.diagnosticCode());
+                }
                 listener.getLogger()
                         .printf(
                                 "CloudAttack execution=error exitCode=%d; no successful scan was recorded.%n",
