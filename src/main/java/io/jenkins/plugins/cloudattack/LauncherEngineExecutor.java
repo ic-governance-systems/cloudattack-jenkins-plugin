@@ -273,16 +273,43 @@ public final class LauncherEngineExecutor implements EngineExecutor {
             }
             return exitCode;
         } catch (InterruptedException e) {
-            if (process != null) {
-                try {
-                    process.kill();
-                } catch (IOException | InterruptedException killFailure) {
-                    e.addSuppressed(killFailure);
-                }
-            }
-            Thread.currentThread().interrupt();
+            cancelProcess(process, e);
             throw e;
+        } catch (IOException | RuntimeException e) {
+            InterruptedException interruption = asInterruption(e);
+            if (interruption == null) {
+                throw e;
+            }
+            cancelProcess(process, interruption);
+            throw interruption;
         }
+    }
+
+    private static void cancelProcess(Proc process, InterruptedException interruption) {
+        if (process != null) {
+            try {
+                process.kill();
+            } catch (IOException | InterruptedException killFailure) {
+                interruption.addSuppressed(killFailure);
+            }
+        }
+        Thread.currentThread().interrupt();
+    }
+
+    static InterruptedException asInterruption(Throwable failure) {
+        Throwable current = failure;
+        for (int depth = 0; current != null && depth < 32; depth++, current = current.getCause()) {
+            if (current instanceof InterruptedException) {
+                if (current == failure) {
+                    return (InterruptedException) current;
+                }
+                InterruptedException interruption =
+                        new InterruptedException("Remote CloudAttack process operation was interrupted.");
+                interruption.initCause(failure);
+                return interruption;
+            }
+        }
+        return null;
     }
 
     private static boolean matchesExpectedVersion(String text, String expectedVersion) {

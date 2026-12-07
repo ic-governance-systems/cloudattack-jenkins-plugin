@@ -1124,7 +1124,7 @@ class LauncherEngineExecutorTest {
         descriptor.save();
     }
 
-    private static String fixtureScript(
+    static String fixtureScript(
             String version,
             String mode,
             int exitCode,
@@ -1180,16 +1180,14 @@ class LauncherEngineExecutorTest {
         String report =
                 "{\"schema_version\":\"1.2\",\"tool\":{\"name\":\"cloudattack\",\"edition\":\"community\",\"version\":\"1.1.0\"},"
                         + "\"scan\":{\"source_type\":\"@SOURCE@\"},\"summary\":{\"total\":" + findings
-                        + ",\"critical\":" + (findings == 0 ? 0 : 1) + ",\"high\":" + Math.max(0, findings - 1)
+                        + ",\"critical\":" + (findings == 0 ? 0 : 1) + ",\"high\":"
+                        + contradictoryHighCount(mode, findings)
                         + ",\"medium\":0,\"low\":0},\"findings\":" + findingsJson
                         + ",\"analysis\":{\"status\":\"" + analysis + "\"},\"gate\":{\"mode\":\"" + gateMode
                         + "\",\"minimum_severity\":\"" + minimumSeverity.toUpperCase(java.util.Locale.ROOT)
                         + "\",\"incomplete_analysis\":\"" + incompletePolicy + "\",\"decision\":\"" + decision
                         + "\",\"blocked_findings\":" + ("blocked".equals(decision) ? findings : 0)
                         + "},\"compatibility\":{\"engine_version\":\"1.1.0\",\"report_schema\":\"1.2\"},\"privacy\":{\"sensitive_values_redacted\":true}}";
-        if ("contradictory".equals(mode)) {
-            report = report.replace("\"high\":" + findings, "\"high\":" + (findings + 1));
-        }
         return """
                 #!/bin/sh
                 set -eu
@@ -1233,6 +1231,11 @@ class LauncherEngineExecutorTest {
                 .replace("@MINIMUM_SEVERITY@", minimumSeverity.toLowerCase(java.util.Locale.ROOT))
                 .replace("@INCOMPLETE_POLICY@", incompletePolicy)
                 .replace("@EXIT_CODE@", Integer.toString(exitCode));
+    }
+
+    private static int contradictoryHighCount(String mode, int findings) {
+        int highCount = Math.max(0, findings - 1);
+        return "contradictory".equals(mode) ? highCount + 1 : highCount;
     }
 
     record Fixture(
