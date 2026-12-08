@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.Arrays;
 import java.util.Properties;
 
@@ -60,7 +61,22 @@ public final class WindowsFixtureMain {
             }
             case "malformed" -> System.out.println("not-json");
             case "too-large" -> writeExcessiveReport();
-            case "sleep-scan" -> Thread.sleep(30_000);
+            case "sleep-scan" -> {
+                Files.writeString(Path.of(".cloudattack-scan-started"), "started", StandardCharsets.UTF_8);
+                Thread.sleep(30_000);
+            }
+            case "barrier-scan" -> {
+                Files.writeString(Path.of(".cloudattack-scan-started"), "started", StandardCharsets.UTF_8);
+                Path release = Path.of(".cloudattack-scan-release");
+                long deadline = System.nanoTime() + Duration.ofSeconds(30).toNanos();
+                while (!Files.exists(release) && System.nanoTime() < deadline) {
+                    Thread.sleep(25);
+                }
+                if (!Files.exists(release)) {
+                    return 14;
+                }
+                System.out.println(report(args[1], config));
+            }
             default -> System.out.println(report(args[1], config));
         }
         System.err.println("FIXTURE_RAW_STDERR_SHOULD_NOT_APPEAR");

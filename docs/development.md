@@ -68,7 +68,7 @@ The owner-provided CAJ1 demonstration and all six CAJ2 runtime acceptance cases 
 8. Review the sanitized build result: execution, engine version, analysis completeness, finding count, selected policy, gate decision, and exit code. Do not print or archive raw inputs or full reports. Incomplete analysis blocks by default; a selected administrator policy can explicitly allow it to be reported, but malformed input, checksum/version mismatch, policy errors, blocked gates, and timeouts still fail the build.
 9. Stop the agent, then stop the HPI controller with Ctrl+C. Keep the temporary Jenkins home, node secret, agent work directory, and synthetic inputs out of Git.
 
-The original CAJ1 quickstart demonstration did not execute a real v1.1.0 scan. The pinned real engine was later exercised by the CAJ3 and CAJ4 Jenkins Harness integration suites; the accepted owner runtime demonstrations remain owner-supplied and were not repeated. CAJ2 and CAJ3 hosted acceptance are recorded in `docs/roadmap.md`; CAJ4's local qualification and remaining owner/hosted gates are recorded in the CAJ4 section below.
+The original CAJ1 quickstart demonstration did not execute a real v1.1.0 scan. The pinned real engine was later exercised by CAJ3, CAJ4 and CAJ5 Jenkins Harness integration suites; accepted owner runtime demonstrations were not repeated. CAJ2 and CAJ3 hosted acceptance are recorded in `docs/roadmap.md`; CAJ4 hosted closeout and outstanding live report checks are recorded there, and CAJ5 local qualification is summarized in `cross-platform-qualification.md`.
 
 ## CAJ1 closeout evidence
 
@@ -118,3 +118,14 @@ CAJ3's accepted scanner-policy demonstrations remain the behavioral evidence for
 5. Open the job and select **CloudAttack Security** in its project sidebar. Confirm the severity totals render with a proper UTF-8 em dash and older builds without stored reports say **No CloudAttack report available**.
 
 This retest uses build #16's already-persisted report and does not rerun the scanner or repeat the accepted CAJ3 runtime cases. The local CAJ4 qualification ran actual Jenkins pages through Test Harness rather than creating only Java action objects. The Harness is headless and produced HTML/HTTP assertions, not pixel screenshots. The completed local result is recorded in [`roadmap.md`](roadmap.md); hosted Linux and Windows CI must still run after a reviewed commit is pushed.
+# CAJ5 cross-platform test requirements
+
+The hosted matrix uses Java 21 and checks out CloudAttack Community at the exact source revision pinned in `.github/workflows/ci.yml`. It builds the test CLI outside Maven `target` and runs it through the Jenkins Test Harness remote agent. Run the same full qualification as CI:
+
+```text
+mvn -B clean verify "-Dcloudattack.test.engine=<absolute-path-to-cloudattack-v1.1.0>"
+```
+
+Do not build the engine into the plugin repository's Maven `target` directory. The engine is a test input only and is never bundled in the HPI. The fail-closed Surefire report guard requires the baseline executor cases, real-engine cases and CAJ5 remoting regressions to execute without skips; the single pre-existing Jenkins-generated properties skip is reported separately.
+
+The CAJ5 remote-agent tests use file markers with bounded waits rather than fixed delay assumptions. A concurrent scan case holds multiple scanner processes until each build has reached the launch point, then releases them and checks build, policy and report isolation. Active disconnect tests model Jenkins Harness Remoting loss/reconnect, not an independently deployed agent service. For current results and remaining owner checks, see [`cross-platform-qualification.md`](cross-platform-qualification.md).

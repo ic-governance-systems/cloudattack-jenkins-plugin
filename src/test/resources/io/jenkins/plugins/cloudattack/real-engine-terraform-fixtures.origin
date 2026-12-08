@@ -1,0 +1,9 @@
+CloudAttack Community test fixtures copied into this plugin repository for integration tests only.
+Community source revision: 5862f5a61ca865170a2fca8566a32d114ba90e97
+The Community source tree is read-only and is not bundled in the plugin.
+
+Plugin test resource                                      Community source path                                      SHA-256
+real-engine-terraform-safe-plan.json                     demo/plans/safe-plan.json                                 148C3C011FD70963FE57C07DA4FC367B818F71AF55E75CFF8D88CD5EF42AB074
+real-engine-terraform-trust-plan.json                    demo/plans/trust-plan.json                                7889B42006627459BE597886037ABF6246F64F26BC9F67FCC6811812CF06FF0F
+real-engine-terraform-incomplete-plan.json               internal/input/testdata/unknown-critical.json             864800F927C6904390C1A53F6C035E6F228648E71CE9F48DC7E68BFA8C9AD3E0
+real-engine-terraform-malformed-plan.json                internal/input/testdata/malformed.json                    9ECD8649C273986825F319F25F89E033987EE14F6124C514360A973CB3FCBE23

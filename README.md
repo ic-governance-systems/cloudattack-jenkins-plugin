@@ -11,6 +11,7 @@ The IAM input is a role inventory object containing a top-level `RoleDetailList`
 - Jenkins controller and agent runtime: Java 21 or 25, supported by the selected Jenkins baseline.
 - Maven: 3.9.6 or newer; this project uses the pinned Jenkins plugin parent 6.2250.va_d01d559a_209 and dependency BOM 7237.v5071b_f4589f1.
 - Initial engine target: CloudAttack Community v1.1.0, manually provisioned by a Jenkins administrator.
+- Existing hosted execution qualification: Linux and Windows Jenkins Test Harness agents passed on the accepted CAJ4 commit. The CAJ5 additions have passed the local Windows qualification; the hosted rerun for those additions and independent Linux-agent owner qualification remain open. Hosted Harness agents exercise Jenkins Remoting but run on the controller's CI host. macOS, ARM and other platform combinations are not claimed as qualified.
 
 ## Licence separation
 
@@ -46,3 +47,5 @@ An authorized build reader can download a redacted plugin JSON report or SARIF 2
 All report pages and downloads require Jenkins `Item.READ` for the build or project. Storage remains inside Jenkins build records; the plugin adds no external database, service, telemetry, registration or internet requirement. See [`docs/security-model.md`](docs/security-model.md) for the allowlist, retention and deployment limitations.
 
 See `docs/development.md` for isolated development and local agent instructions, `docs/security-model.md` for trust requirements, and `docs/engine-integration.md` for the exact supported CLI contract.
+
+See [`docs/cross-platform-qualification.md`](docs/cross-platform-qualification.md) for the CAJ5 evidence matrix, known remote-process limits, Linux agent setup and the consolidated owner acceptance procedure.

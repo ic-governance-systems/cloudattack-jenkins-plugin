@@ -45,3 +45,11 @@ Production dependencies remain limited to Jenkins APIs and `structs` for the Pip
 ## Qualification boundary
 
 The implementation has deterministic synthetic fixtures for its command/process/report contract and a real v1.1.0 integration regression. CAJ3 owner acceptance and hosted Linux/Windows CI are complete on signed commit `90a644973593df33b64c0bfbd7f97f219585c9a7`, run `47798961658`. Neither milestone qualifies platforms outside the tested Linux and Windows CI matrix or the owner's Windows agent. CAJ4 reporting extends those boundaries; see `docs/roadmap.md` for current qualification status.
+
+## CAJ5 cross-platform execution boundary
+
+Scanner input validation, executable identity checks, policy-file verification, temporary policy configuration and process launch happen on the assigned Jenkins agent through `FilePath` and `Launcher`. Controller execution is rejected. The scanner executable is provisioned separately and is never copied into the HPI.
+
+The hosted workflow is configured to build the pinned CloudAttack Community v1.1.0 source on Linux and Windows and run it through Jenkins Test Harness remote `DumbSlave` agents. The latest hosted success predates CAJ5 and is recorded against the accepted CAJ4 commit; the CAJ5 regression suite still needs its Linux/Windows hosted rerun. The local CAJ5 Windows run confirms the Remoting/Launcher path on Windows. Harness agents are co-located with their controllers on the CI host. The owner has supplied live Windows-agent execution evidence; a separately deployed Linux agent and agent-service restart remain open. See [`cross-platform-qualification.md`](cross-platform-qualification.md) for the evidence matrix and support boundary.
+
+Each builder invocation stages its own policy configuration and report record. A build action retains up to 20 validated scan records. Concurrent build reports stay associated with their own Jenkins `Run`; multiple steps in one build append records instead of replacing earlier reports. Jenkins build deletion and retention remove the associated action with the build.

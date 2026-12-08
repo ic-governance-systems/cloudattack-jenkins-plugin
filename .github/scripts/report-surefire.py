@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Summarize Surefire results and require the complete CAJ4 Harness suites to execute."""
+"""Summarize Surefire results and require the complete Jenkins Harness suites to execute."""
 
 import os
 import re
@@ -90,9 +90,9 @@ def main() -> int:
     if failures or errors:
         print("Surefire reported failures or errors.", file=sys.stderr)
         return 1
-    if executor_tests != 14 or executor_skipped:
+    if executor_tests != 19 or executor_skipped:
         print(
-            "Expected all 14 LauncherEngineExecutorTest cases, including the real v1.1.0 engine regression, to execute without skips.",
+            "Expected all 19 LauncherEngineExecutorTest cases, including the 14-case baseline, pinned real-engine tests, and CAJ5 remote-agent regressions, to execute without skips.",
             file=sys.stderr,
         )
         return 1

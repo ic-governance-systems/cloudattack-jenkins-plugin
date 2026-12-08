@@ -2,6 +2,7 @@ package io.jenkins.plugins.cloudattack;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -457,6 +458,16 @@ class LauncherEngineExecutorTest {
         assertEquals(Result.FAILURE, checksumBuild.getResult());
         j.assertLogContains("execution=error exitCode=-1", checksumBuild);
 
+        if (agent.toComputer().isUnix()) {
+            Fixture nonExecutableFixture =
+                    installFixture(j, agent, "1.1.0", "valid", 0, "complete", "report-only", "passed", 0, 120);
+            nonExecutableFixture.executable().chmod(0600);
+            FreeStyleBuild nonExecutableBuild =
+                    runBuild(j, agent, TestInputType.IAM_JSON, "iam.json", nonExecutableFixture, Result.FAILURE);
+            j.assertLogContains("engineDiagnostic=trusted-executable-verification-failed", nonExecutableBuild);
+            assertFalse(nonExecutableBuild.getLog().contains("execution=completed"));
+        }
+
         Fixture versionFixture =
                 installFixture(j, agent, "1.1.2", "valid", 0, "complete", "report-only", "passed", 0, 120);
         FreeStyleBuild versionBuild =
@@ -562,6 +573,284 @@ class LauncherEngineExecutorTest {
                 "NOT_RUN",
                 build.getAction(CloudAttackRunAction.class).getScans().get(0).getStatus(),
                 "the interrupted scan is persisted as not performed");
+    }
+
+    @Test
+    void interruptionDuringScannerExecutionCancelsAndDoesNotPersistSuccess(JenkinsRule j) throws Exception {
+        DumbSlave agent = createAgent(j);
+        Fixture fixture =
+                installFixture(j, agent, "1.1.0", "sleep-scan", 0, "complete", "report-only", "passed", 0, 120);
+        FreeStyleProject job = createJob(j, agent, TestInputType.IAM_JSON, "iam.json", fixture);
+        FilePath workspace = agent.getWorkspaceFor(job);
+
+        var future = job.scheduleBuild2(0);
+        FreeStyleBuild build = future.waitForStart();
+        awaitFile(workspace.child(".cloudattack-scan-started"));
+        build.getExecutor().interrupt();
+        FreeStyleBuild aborted = future.get(15, TimeUnit.SECONDS);
+
+        assertEquals(Result.ABORTED, aborted.getResult());
+        CloudAttackRunAction action = aborted.getAction(CloudAttackRunAction.class);
+        assertNotNull(action);
+        assertNotEquals("COMPLETE", action.getScans().get(0).getStatus());
+        assertFalse(action.getScans().get(0).isCompleteAssessment());
+    }
+
+    @Test
+    void multipleCloudAttackStepsRetainSeparateReports(JenkinsRule j) throws Exception {
+        DumbSlave agent = createAgent(j);
+        Fixture fixture = installFixture(j, agent, "1.1.0", "valid", 0, "complete", "report-only", "passed", 0, 120);
+        FreeStyleProject job = createJob(j, agent, TestInputType.TERRAFORM_PLAN_JSON, "first plan.json", fixture);
+        FilePath workspace = agent.getWorkspaceFor(job);
+        workspace.child("iam second.json").write("{}", "UTF-8");
+        job.getBuildersList().add(new CloudAttackBuilder("approved-v1", "IAM_JSON", "iam second.json"));
+
+        FreeStyleBuild build = j.buildAndAssertStatus(Result.SUCCESS, job);
+
+        CloudAttackRunAction action = build.getAction(CloudAttackRunAction.class);
+        assertNotNull(action, "each completed CloudAttack step is associated with the build");
+        assertEquals(2, action.getScans().size(), "a later scan must not replace an earlier scan report");
+        assertEquals("COMPLETE", action.getScans().get(0).getStatus());
+        assertEquals("TERRAFORM_PLAN_JSON", action.getScans().get(0).getInputType());
+        assertEquals("COMPLETE", action.getScans().get(1).getStatus());
+        assertEquals("IAM_JSON", action.getScans().get(1).getInputType());
+    }
+
+    @Test
+    void concurrentBuildsKeepPoliciesAndReportsIsolatedAcrossAgents(JenkinsRule j) throws Exception {
+        String twoExecutorAgentRoot = new File(j.jenkins.getRootDir(), "agents/caj5-two-executors").getAbsolutePath();
+        DumbSlave firstAgent = new DumbSlave(
+                "caj5-two-executors",
+                "CAJ5 concurrent scan Harness agent",
+                twoExecutorAgentRoot,
+                "2",
+                hudson.model.Node.Mode.NORMAL,
+                "cloudattack-caj5-concurrent",
+                j.createComputerLauncher(null),
+                hudson.slaves.RetentionStrategy.NOOP);
+        j.jenkins.addNode(firstAgent);
+        j.waitOnline(firstAgent);
+        assertEquals(2, firstAgent.toComputer().getNumExecutors(), "the shared agent must expose both executors");
+        DumbSlave secondAgent = createAgent(j);
+        Fixture firstMonitor = createFixture(
+                j,
+                firstAgent,
+                "1.1.0",
+                "barrier-scan",
+                0,
+                "complete",
+                "report-only",
+                "passed",
+                1,
+                120,
+                "HIGH",
+                "block");
+        Fixture firstStrict = createFixture(
+                j, firstAgent, "1.1.0", "barrier-scan", 1, "complete", "all", "blocked", 1, 120, "HIGH", "block");
+        Fixture secondMonitor = createFixture(
+                j,
+                secondAgent,
+                "1.1.0",
+                "barrier-scan",
+                0,
+                "complete",
+                "report-only",
+                "passed",
+                2,
+                120,
+                "HIGH",
+                "block");
+        CloudAttackToolInstallation.DescriptorImpl tools =
+                j.jenkins.getDescriptorByType(CloudAttackToolInstallation.DescriptorImpl.class);
+        tools.setInstallations(
+                new CloudAttackToolInstallation(
+                        "parallel-monitor-first",
+                        firstMonitor.executable().getRemote(),
+                        "1.1.0",
+                        sha256(firstMonitor.executable()),
+                        120),
+                new CloudAttackToolInstallation(
+                        "parallel-strict-first",
+                        firstStrict.executable().getRemote(),
+                        "1.1.0",
+                        sha256(firstStrict.executable()),
+                        120),
+                new CloudAttackToolInstallation(
+                        "parallel-monitor-second",
+                        secondMonitor.executable().getRemote(),
+                        "1.1.0",
+                        sha256(secondMonitor.executable()),
+                        120));
+        tools.save();
+        FilePath policyDirectory = firstAgent.getRootPath().child("cloudattack-policy-parallel-strict");
+        policyDirectory.mkdirs();
+        CloudAttackPolicyInstallation.DescriptorImpl policies =
+                j.jenkins.getDescriptorByType(CloudAttackPolicyInstallation.DescriptorImpl.class);
+        policies.setInstallations(new CloudAttackPolicyInstallation(
+                "parallel-strict-policy", policyDirectory.getRemote(), "all", "HIGH", "block", null, null, null, null));
+        policies.save();
+
+        FreeStyleProject monitorFirstJob =
+                parallelJob(j, firstAgent, "parallel-monitor-first", null, "monitor-first.json");
+        FreeStyleProject strictFirstJob =
+                parallelJob(j, firstAgent, "parallel-strict-first", "parallel-strict-policy", "strict-first.json");
+        FreeStyleProject monitorSecondJob =
+                parallelJob(j, secondAgent, "parallel-monitor-second", null, "monitor-second.json");
+        prepareWorkspace(firstAgent, monitorFirstJob, firstMonitor, "monitor-first.json");
+        prepareWorkspace(firstAgent, strictFirstJob, firstStrict, "strict-first.json");
+        prepareWorkspace(secondAgent, monitorSecondJob, secondMonitor, "monitor-second.json");
+
+        var monitorFirstFuture = monitorFirstJob.scheduleBuild2(0);
+        var strictFirstFuture = strictFirstJob.scheduleBuild2(0);
+        var monitorSecondFuture = monitorSecondJob.scheduleBuild2(0);
+        FreeStyleBuild monitorFirstBuild = monitorFirstFuture.waitForStart();
+        FreeStyleBuild strictFirstBuild = strictFirstFuture.waitForStart();
+        FreeStyleBuild monitorSecondBuild = monitorSecondFuture.waitForStart();
+        FilePath monitorFirstWorkspace = firstAgent.getWorkspaceFor(monitorFirstJob);
+        FilePath strictFirstWorkspace = firstAgent.getWorkspaceFor(strictFirstJob);
+        FilePath monitorSecondWorkspace = secondAgent.getWorkspaceFor(monitorSecondJob);
+        try {
+            awaitFile(monitorFirstWorkspace.child(".cloudattack-scan-started"));
+            awaitFile(strictFirstWorkspace.child(".cloudattack-scan-started"));
+            awaitFile(monitorSecondWorkspace.child(".cloudattack-scan-started"));
+        } finally {
+            releaseBarrier(monitorFirstWorkspace);
+            releaseBarrier(strictFirstWorkspace);
+            releaseBarrier(monitorSecondWorkspace);
+        }
+        j.waitForCompletion(monitorFirstBuild);
+        j.waitForCompletion(strictFirstBuild);
+        j.waitForCompletion(monitorSecondBuild);
+
+        assertEquals(Result.SUCCESS, monitorFirstBuild.getResult(), String.join("\n", monitorFirstBuild.getLog()));
+        assertEquals(Result.FAILURE, strictFirstBuild.getResult(), String.join("\n", strictFirstBuild.getLog()));
+        assertEquals(Result.SUCCESS, monitorSecondBuild.getResult(), String.join("\n", monitorSecondBuild.getLog()));
+        assertScan(monitorFirstBuild, "COMPLETE", "Built-in defaults", 1);
+        assertScan(strictFirstBuild, "GATE_BLOCKED", "parallel-strict-policy", 1);
+        assertScan(monitorSecondBuild, "COMPLETE", "Built-in defaults", 2);
+    }
+
+    @Test
+    void agentDisconnectDuringScanFailsClosedAndAgentCanRunAgain(JenkinsRule j) throws Exception {
+        DumbSlave agent = createAgent(j);
+        Fixture interruptedFixture =
+                installFixture(j, agent, "1.1.0", "barrier-scan", 0, "complete", "report-only", "passed", 1, 120);
+        FreeStyleProject interruptedJob = createJob(j, agent, TestInputType.IAM_JSON, "iam.json", interruptedFixture);
+        var future = interruptedJob.scheduleBuild2(0);
+        FreeStyleBuild interruptedBuild = future.waitForStart();
+        FilePath workspace = agent.getWorkspaceFor(interruptedJob);
+        awaitFile(workspace.child(".cloudattack-scan-started"));
+        try {
+            agent.toComputer().disconnect().get(15, TimeUnit.SECONDS);
+            agent.toComputer().waitUntilOffline();
+            agent.toComputer().connect(false).get(30, TimeUnit.SECONDS);
+            agent.toComputer().waitUntilOnline();
+        } finally {
+            if (agent.toComputer().isOnline()) {
+                releaseBarrier(agent.getWorkspaceFor(interruptedJob));
+            }
+        }
+        FreeStyleBuild completedAttempt = future.get(40, TimeUnit.SECONDS);
+        CloudAttackRunAction disconnectedAction = completedAttempt.getAction(CloudAttackRunAction.class);
+        assertNotNull(disconnectedAction);
+        if (completedAttempt.getResult() == Result.SUCCESS) {
+            assertEquals("COMPLETE", disconnectedAction.getScans().get(0).getStatus());
+            assertTrue(disconnectedAction.getScans().get(0).isCompleteAssessment());
+        } else {
+            assertNotEquals("COMPLETE", disconnectedAction.getScans().get(0).getStatus());
+            assertFalse(disconnectedAction.getScans().get(0).isCompleteAssessment());
+        }
+
+        Fixture recoveredFixture =
+                installFixture(j, agent, "1.1.0", "valid", 0, "complete", "report-only", "passed", 0, 120);
+        FreeStyleBuild recovered =
+                runBuild(j, agent, TestInputType.IAM_JSON, "iam.json", recoveredFixture, Result.SUCCESS);
+        assertScan(recovered, "COMPLETE", "Built-in defaults", 0);
+    }
+
+    @Test
+    void realV110EngineAnalyzesPinnedTerraformFixturesOnRemoteAgent(JenkinsRule j) throws Exception {
+        String configuredEngine = System.getProperty("cloudattack.test.engine");
+        assertNotNull(configuredEngine, "Set -Dcloudattack.test.engine to the platform's pinned v1.1.0 CLI binary.");
+        File localEngine = new File(configuredEngine);
+        assertTrue(localEngine.isFile(), "The configured pinned v1.1.0 CLI binary must exist.");
+
+        DumbSlave agent = createAgent(j);
+        FilePath executable = agent.getRootPath()
+                .child("cloudattack-real-terraform-engine")
+                .child(agent.toComputer().isUnix() ? "cloudattack" : "cloudattack.exe");
+        executable.getParent().mkdirs();
+        try (InputStream source = Files.newInputStream(localEngine.toPath());
+                OutputStream target = executable.write()) {
+            source.transferTo(target);
+        }
+        if (agent.toComputer().isUnix()) {
+            executable.chmod(0755);
+        }
+        configureInstallation(
+                j, "real-engine-terraform-v110", executable.getRemote(), "1.1.0", sha256(executable), 120);
+
+        String safeInputPath = "plans with spaces/\u03c0-safe-plan.json";
+        FreeStyleProject safeJob = createRealEngineTerraformJob(j, agent, "real-engine-safe-terraform", safeInputPath);
+        FilePath safeInput = agent.getWorkspaceFor(safeJob).child(safeInputPath);
+        copyTestResource("real-engine-terraform-safe-plan.json", safeInput);
+        setReadOnly(safeInput, true, agent.toComputer().isUnix());
+        try {
+            FreeStyleBuild safe = j.buildAndAssertStatus(Result.SUCCESS, safeJob);
+            assertScan(safe, "COMPLETE", "Built-in defaults", 0);
+            assertEquals(
+                    "TERRAFORM_PLAN_JSON",
+                    safe.getAction(CloudAttackRunAction.class).getScans().get(0).getInputType());
+        } finally {
+            setReadOnly(safeInput, false, agent.toComputer().isUnix());
+        }
+
+        configurePolicy(j, agent, "real-terraform-strict", "all", "LOW", "block", null, null, null, null);
+
+        FreeStyleProject trustJob =
+                createRealEngineTerraformJob(j, agent, "real-engine-trust-terraform", "trust-plan.json");
+        trustJob.getBuildersList().get(CloudAttackBuilder.class).setPolicyInstallationName("real-terraform-strict");
+        copyTestResource(
+                "real-engine-terraform-trust-plan.json",
+                agent.getWorkspaceFor(trustJob).child("trust-plan.json"));
+        FreeStyleBuild blocked = j.buildAndAssertStatus(Result.FAILURE, trustJob);
+        assertScan(blocked, "GATE_BLOCKED", "real-terraform-strict", -1);
+        assertTrue(
+                blocked.getAction(CloudAttackRunAction.class).getScans().get(0).getFindingCount() > 0);
+        assertTrue(
+                blocked.getAction(CloudAttackRunAction.class).getScans().get(0).isCompleteAssessment());
+
+        FreeStyleProject incompleteJob =
+                createRealEngineTerraformJob(j, agent, "real-engine-incomplete-terraform", "incomplete-plan.json");
+        incompleteJob
+                .getBuildersList()
+                .get(CloudAttackBuilder.class)
+                .setPolicyInstallationName("real-terraform-strict");
+        copyTestResource(
+                "real-engine-terraform-incomplete-plan.json",
+                agent.getWorkspaceFor(incompleteJob).child("incomplete-plan.json"));
+        FreeStyleBuild incomplete = j.buildAndAssertStatus(Result.FAILURE, incompleteJob);
+        assertScan(incomplete, "INCOMPLETE", "real-terraform-strict", -1);
+        assertFalse(incomplete
+                .getAction(CloudAttackRunAction.class)
+                .getScans()
+                .get(0)
+                .isCompleteAssessment());
+
+        FreeStyleProject malformedJob =
+                createRealEngineTerraformJob(j, agent, "real-engine-malformed-terraform", "malformed-plan.json");
+        malformedJob.getBuildersList().get(CloudAttackBuilder.class).setPolicyInstallationName("real-terraform-strict");
+        copyTestResource(
+                "real-engine-terraform-malformed-plan.json",
+                agent.getWorkspaceFor(malformedJob).child("malformed-plan.json"));
+        FreeStyleBuild malformed = j.buildAndAssertStatus(Result.FAILURE, malformedJob);
+        assertScan(malformed, "ERROR", "real-terraform-strict", -1);
+        assertFalse(malformed
+                .getAction(CloudAttackRunAction.class)
+                .getScans()
+                .get(0)
+                .isCompleteAssessment());
+        assertFalse(malformed.getLog().contains("FIXTURE_RAW_STDERR"));
     }
 
     @Test
@@ -827,6 +1116,70 @@ class LauncherEngineExecutorTest {
             workspace.child(".cloudattack-fixture.properties").write(fixture.properties(), "UTF-8");
         }
         return job;
+    }
+
+    private static FreeStyleProject parallelJob(
+            JenkinsRule j, DumbSlave agent, String installation, String policy, String inputPath) throws Exception {
+        FreeStyleProject job = j.createFreeStyleProject();
+        job.setAssignedNode(agent);
+        CloudAttackBuilder builder = new CloudAttackBuilder(installation, "IAM_JSON", inputPath);
+        builder.setPolicyInstallationName(policy);
+        job.getBuildersList().add(builder);
+        return job;
+    }
+
+    private static FreeStyleProject createRealEngineTerraformJob(
+            JenkinsRule j, DumbSlave agent, String name, String inputPath) throws Exception {
+        FreeStyleProject job = j.createFreeStyleProject(name);
+        job.setAssignedNode(agent);
+        job.getBuildersList()
+                .add(new CloudAttackBuilder("real-engine-terraform-v110", "TERRAFORM_PLAN_JSON", inputPath));
+        agent.getWorkspaceFor(job).mkdirs();
+        return job;
+    }
+
+    private static void copyTestResource(String resourceName, FilePath destination)
+            throws IOException, InterruptedException {
+        destination.getParent().mkdirs();
+        try (InputStream resource = LauncherEngineExecutorTest.class.getResourceAsStream(resourceName)) {
+            assertNotNull(resource, "The pinned v1.1.0 fixture is on the test classpath: " + resourceName);
+            try (OutputStream target = destination.write()) {
+                resource.transferTo(target);
+            }
+        }
+    }
+
+    private static void setReadOnly(FilePath file, boolean readOnly, boolean unix)
+            throws IOException, InterruptedException {
+        if (unix) {
+            file.chmod(readOnly ? 0444 : 0644);
+        } else {
+            file.act(new SetDosReadOnlyCallable(readOnly));
+        }
+    }
+
+    private static void awaitFile(FilePath file) throws IOException, InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+        while (!file.exists() && System.nanoTime() < deadline) {
+            Thread.sleep(50);
+        }
+        assertTrue(file.exists(), "Timed out waiting for agent fixture synchronization marker: " + file.getName());
+    }
+
+    private static void releaseBarrier(FilePath workspace) throws IOException, InterruptedException {
+        workspace.child(".cloudattack-scan-release").write("release", "UTF-8");
+    }
+
+    private static void assertScan(FreeStyleBuild build, String status, String policyName, int findingCount) {
+        CloudAttackRunAction action = build.getAction(CloudAttackRunAction.class);
+        assertNotNull(action, "CloudAttack scan outcome is attached to its build");
+        assertEquals(1, action.getScans().size());
+        CloudAttackRunAction.ScanRecord scan = action.getScans().get(0);
+        assertEquals(status, scan.getStatus());
+        assertEquals(policyName, scan.getPolicyName());
+        if (findingCount >= 0) {
+            assertEquals(findingCount, scan.getFindingCount());
+        }
     }
 
     private static void assertFailure(
@@ -1168,7 +1521,17 @@ class LauncherEngineExecutorTest {
             case "unexpected" -> "exit 7";
             case "malformed" -> "printf '%s\\n' 'not-json'";
             case "too-large" -> "head -c 16777217 /dev/zero";
-            case "sleep-scan" -> "exec sleep 30";
+            case "sleep-scan" -> ": > .cloudattack-scan-started; exec sleep 30";
+            case "barrier-scan" -> """
+                    : > .cloudattack-scan-started
+                    attempt=0
+                    while [ ! -f .cloudattack-scan-release ]; do
+                      if [ "$attempt" -ge 600 ]; then exit 14; fi
+                      attempt=$((attempt + 1))
+                      sleep 0.05
+                    done
+                    printf '%s\\n' '@REPORT@'
+                    """;
             default -> "printf '%s\\n' '@REPORT@'";
         };
         String versionAction = switch (mode) {
@@ -1307,6 +1670,23 @@ class LauncherEngineExecutorTest {
             } else {
                 Files.createSymbolicLink(link, Path.of(targetPath));
             }
+            return null;
+        }
+    }
+
+    private static final class SetDosReadOnlyCallable implements ControllerToAgentFileCallable<Void> {
+        @Serial
+        private static final long serialVersionUID = 1L;
+
+        private final boolean readOnly;
+
+        SetDosReadOnlyCallable(boolean readOnly) {
+            this.readOnly = readOnly;
+        }
+
+        @Override
+        public Void invoke(File file, VirtualChannel channel) throws IOException {
+            Files.setAttribute(file.toPath(), "dos:readonly", readOnly);
             return null;
         }
     }

@@ -31,6 +31,12 @@ Build 10 recorded `execution=completed`, `analysis=complete`, `findings=0`, `pol
 
 The complete runtime and CI acceptance record is in [`../docs/roadmap.md`](../docs/roadmap.md). The example files remain available for future jobs and for diagnosis if a regression is reported.
 
+## Cross-platform integration fixtures
+
+Test-only copies of the pinned Community v1.1.0 `demo/plans/safe-plan.json`, `demo/plans/trust-plan.json`, `internal/input/testdata/unknown-critical.json` and `internal/input/testdata/malformed.json` are stored under `src/test/resources/io/jenkins/plugins/cloudattack/real-engine-terraform-*.json`. The hosted test workflow checks out the matching source revision `5862f5a61ca865170a2fca8566a32d114ba90e97`, builds the real CLI, and scans these files through Jenkins Test Harness remote agents on Linux and Windows. These test fixtures are not installed as production examples and are not included in the HPI.
+
+See [`../docs/cross-platform-qualification.md`](../docs/cross-platform-qualification.md) for the evidence matrix and one consolidated owner procedure, including the remaining Linux live-agent and CAJ4 dashboard/export/access checks.
+
 ## View and export a Jenkins report
 
 After saving a job with a CloudAttack build step, open a completed or failed build and choose **CloudAttack Security** in the build sidebar. Select an individual scan if a build has multiple CloudAttack steps. The page distinguishes complete zero-finding scans, complete reports with findings, blocked gates, incomplete analysis and scanner/configuration errors. Use the severity selector and search field to filter the retained finding details. A build with no stored CloudAttack report displays **No CloudAttack report available**; report absence does not by itself establish whether a scan was attempted and never means zero findings.
