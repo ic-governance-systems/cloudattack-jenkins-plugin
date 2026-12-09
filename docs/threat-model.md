@@ -1,0 +1,44 @@
+# CloudAttack Jenkins threat model
+
+Assessment date: 2026-12-09. Scope: plugin source and configuration, the pinned Community v1.1.0 engine contract, Jenkins actions and reports, and the CI/release path. This model distinguishes plugin controls from Jenkins and operating-system deployment controls. It is not a claim that a compromised Jenkins controller or agent can be contained by this plugin.
+
+## Assets and trust boundaries
+
+| Asset / boundary | Security property |
+| --- | --- |
+| Jenkins controller and configuration | Integrity of plugin and job configuration; confidentiality of Jenkins credentials and build records. |
+| Controller to agent | Only validated, bounded requests and results cross Remoting; all scanner filesystem work and execution run on the assigned agent. |
+| CloudAttack executable | Administrator-provisioned v1.1.0 identity verified by SHA-256 and version before use. |
+| Trusted policy files | Baselines and exceptions reside under an administrator-managed agent directory and match configured SHA-256 values. |
+| Workspace inputs | Treat repository content and scanner input as hostile; restrict paths to regular files below the real workspace root and cap input size. |
+| Scanner output to parser | Treat stdout as untrusted; cap bytes, enforce strict UTF-8 and JSON nesting bounds, validate schema and cross-field consistency, then retain only an allowlist. |
+| Build storage to HTTP | Persist bounded redacted summaries with the Run; build/project pages and exports require `Item.READ`; Jelly escapes text and downloads use fixed names and media types. |
+| Administrator to job Configure user | Administrators define available tools and policies. A job configurator can select an exposed weaker policy or remove the build step; Jenkins authorization and job governance remain necessary. |
+| Release workflow to distribution | CI has read-only repository permissions, checks out the engine at a full pinned revision for tests, keeps source/binary outside `target`, and uploads test/HPI artifacts without publishing. |
+
+## Threat assessment
+
+| ID | Severity | Threat and affected component | Existing mitigation and evidence | Residual risk / action |
+| --- | --- | --- | --- | --- |
+| T1 | HIGH | Malicious job or workspace content attempts controller execution, command injection, or path escape. | Controller rejection; typed argument list through Jenkins `Launcher`; no shell concatenation; fixed input types; workspace-relative canonical path checks; symlink rejection; 128 MiB input limit. Harness executor and path tests. | Jenkins jobs and agents still need isolation. Do not run untrusted jobs on agents holding trusted scanner/policy files. |
+| T2 | HIGH | Compromised scanner or malicious report content attacks the controller parser or dashboard. | Executable SHA/version check; stderr discarded; stdout capped at 16 MiB; strict UTF-8; maximum JSON nesting 64; schema/count/enum/length validation; allowlisted redacted fields; Jelly escape-by-default; malicious HTML/token regression tests. | A compromised scanner can still fabricate plausible reports and consume bounded parsing/agent resources. Keep engine directories administrator-writable only and keep the engine updated. |
+| T3 | HIGH | Compromised agent account replaces executable or policy data, forges results, or reads scan data. | Per-run digest verification, agent-only execution, agent-side path checks, limited report transfer. | A compromised or shared agent is outside the plugin trust boundary and can alter files between verification/use or forge results. Use dedicated agents and OS identities. |
+| T4 | HIGH | Unauthorized Jenkins user requests a build/project report or export directly. | `StaplerProxy` targets and page/export access check `Item.READ`; actual Harness tests exercise direct URLs with an unauthorized user. | Live owner verification remains outstanding; Jenkins authorization strategy and reverse proxies must preserve authentication and authorization. |
+| T5 | MEDIUM | Job configurator chooses a weaker policy, clears the optional policy, or removes the scanner step. | Job may select only administrator-configured named policies; defaults remain fail-closed for incomplete analysis. | This is a documented Jenkins authorization limitation, not mandatory organization-wide enforcement. Restrict Configure, protect job definitions, and audit pipeline/job changes. |
+| T6 | MEDIUM | A writer races a trusted policy or input after check and before engine open. | Canonical path containment, no symlinks, regular-file checks, size caps and SHA-256 verification. | Java path check and later engine open are separate. An actor able to write the trusted location or same workspace can race replacement. Protect trusted directories and isolate builds. No portable race-free guarantee is claimed. |
+| T7 | MEDIUM | Scanner process reads job/agent environment values, including explicitly bound credentials. | Plugin does not log environment values; scanner arguments and input are constrained; SHA/version verification identifies the provisioned binary. | Jenkins `Launcher` inherits the agent process environment, and the builder's `EnvVars` is available to the build step. The plugin does not claim to strip arbitrary inherited variables. Do not bind credentials into scan jobs; use dedicated agents with minimal service environments. |
+| T8 | MEDIUM | Malformed, oversized, deeply nested, truncated or contradictory reports cause resource exhaustion or a false clean result. | 16 MiB stdout, strict UTF-8, depth 64, 5,000 validated findings, 100 retained finding details, bounded strings, fixed execution timeout, fail-closed checks and regression tests. | Controller limits bound parse input but do not cap aggregate concurrent scanner CPU/memory on agents. Use Jenkins executors/quotas and OS limits. |
+| T9 | MEDIUM | Policy file or executable changes after digest verification. | Administrators configure digest values; runtime compares actual bytes immediately before version check/scan; required ACLs are documented. | Time-of-check/time-of-use remains for executable and policy files; only protected filesystem permissions mitigate it. Snapshotting policy data was not added because a second writable location would not establish a stronger portable trust boundary without corresponding ACL guarantees. |
+| T10 | LOW | Persisted reports or exports reveal infrastructure identifiers or secrets. | Explicit field allowlist; engine redaction marker required; plugin redacts common secret assignments, AWS ARNs/accounts, access-key forms, URL credentials, and common GitHub/GitLab/Slack tokens; no raw input/output/stderr or paths stored. | Heuristic redaction cannot recognize every secret format. Treat Jenkins build storage and exports as sensitive; review any newly supported engine fields before retaining them. |
+| T11 | LOW | Shared/mutable Jenkins build state mixes multiple scans or reports. | One action stores separate bounded records per scan, associated with the `Run`; synchronization protects updates; restart/deletion behavior is Harness tested. | Live controller restart/retention verification remains an owner acceptance item. Jenkins backup and filesystem retention remain operator responsibilities. |
+| T12 | INFORMATIONAL | User assumes a failed gate means no valid assessment, or missing data means zero findings. | Console and report states distinguish complete analysis, report persistence, gate decision, Jenkins outcome, incomplete/error/no report. Project history excludes failed/missing scans from clean-count trends. | Keep these labels aligned as new statuses are introduced; do not count missing/failed reports as zero. |
+
+## Confirmed vulnerabilities and release blockers
+
+The review found no plugin-specific vulnerability confirmed in the source examined. A concrete platform security issue was identified: the previous test baseline was Jenkins 2.568.3, which is within the LTS versions affected by the Jenkins core advisory dated 2026-10-28. The project baseline is therefore raised to patched LTS 2.580.3 with the matching 2.580.x BOM; local full qualification passed for this change, while hosted qualification and owner acceptance remain. Operators must still run a currently patched Jenkins core and keep all installed plugins current.
+
+No security contact or response SLA is asserted by this model. The project owner must configure a private reporting route before release; see [`../SECURITY.md`](../SECURITY.md).
+
+## Assessment basis
+
+Source review was performed on the CAJ5 signed baseline and the uncommitted CAJ6 working tree. Dependency coordinates came from Maven's resolved dependency tree and HPI metadata. Jenkins core and plugin advisories, the GitHub Advisory Database, and NVD records were checked on the assessment date. This is a point-in-time review; it is not a guarantee that no other advisory or vulnerability exists.

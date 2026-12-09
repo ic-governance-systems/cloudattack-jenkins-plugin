@@ -10,6 +10,9 @@ import hudson.model.Run;
 import hudson.model.TaskListener;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -28,6 +31,7 @@ public final class LauncherEngineExecutor implements EngineExecutor {
     private static final int MAX_VERSION_OUTPUT_BYTES = 4096;
     private static final int MAX_ENGINE_DIAGNOSTIC_BYTES = 8192;
     private static final int MAX_VALIDATED_FINDINGS = 5000;
+    private static final int MAX_REPORT_NESTING_DEPTH = 64;
     private static final int MAX_STORED_FINDINGS = CloudAttackRunAction.MAX_FINDINGS_PER_SCAN;
     private static final Pattern SAFE_REPORT_ID = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}");
     private static final Pattern VERSION_OUTPUT =
@@ -325,7 +329,14 @@ public final class LauncherEngineExecutor implements EngineExecutor {
             return null;
         }
         try {
-            Object parsed = JSONSerializer.toJSON(new String(bytes, StandardCharsets.UTF_8));
+            if (!hasSafeJsonNesting(bytes)) {
+                return null;
+            }
+            String json = decodeUtf8(bytes);
+            if (json == null) {
+                return null;
+            }
+            Object parsed = JSONSerializer.toJSON(json);
             if (!(parsed instanceof JSONObject report)) {
                 return null;
             }
@@ -473,6 +484,50 @@ public final class LauncherEngineExecutor implements EngineExecutor {
         } catch (RuntimeException e) {
             return null;
         }
+    }
+
+    static String decodeUtf8(byte[] bytes) {
+        try {
+            return StandardCharsets.UTF_8
+                    .newDecoder()
+                    .onMalformedInput(CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(CodingErrorAction.REPORT)
+                    .decode(ByteBuffer.wrap(bytes))
+                    .toString();
+        } catch (CharacterCodingException e) {
+            return null;
+        }
+    }
+
+    static boolean hasSafeJsonNesting(byte[] bytes) {
+        int depth = 0;
+        boolean inString = false;
+        boolean escaped = false;
+        for (byte value : bytes) {
+            int character = value & 0xff;
+            if (inString) {
+                if (escaped) {
+                    escaped = false;
+                } else if (character == '\\') {
+                    escaped = true;
+                } else if (character == '"') {
+                    inString = false;
+                }
+                continue;
+            }
+            if (character == '"') {
+                inString = true;
+            } else if (character == '{' || character == '[') {
+                if (++depth > MAX_REPORT_NESTING_DEPTH) {
+                    return false;
+                }
+            } else if (character == '}' || character == ']') {
+                if (--depth < 0) {
+                    return false;
+                }
+            }
+        }
+        return depth == 0 && !inString;
     }
 
     private static String requiredString(JSONObject object, String key) {

@@ -146,7 +146,7 @@ public final class WindowsFixtureMain {
                     .append("\",\"gate_outcome\":\"")
                     .append(outcome)
                     .append(
-                            "\",\"remediation\":\"Rotate password=top-secret-value and review arn:aws:iam::123456789012:role/admin.\"}");
+                            "\",\"remediation\":\"Rotate password=top-secret-value and review arn:aws:iam::123456789012:role/admin ghp_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA.\"}");
         }
         findingsJson.append(']');
         String sourceType = "--input".equals(inputFlag) ? "aws-iam-json" : "terraform-plan";

@@ -413,6 +413,11 @@ class LauncherEngineExecutorTest {
 
     @Test
     void scannerErrorMalformedOutputAndUnexpectedExitFailClosed(JenkinsRule j) throws Exception {
+        assertTrue(LauncherEngineExecutor.hasSafeJsonNesting(
+                "{\"text\":\"[[[not nesting]\",\"items\":[0]}".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        assertFalse(LauncherEngineExecutor.hasSafeJsonNesting(
+                ("[".repeat(65) + "0" + "]".repeat(65)).getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        assertNull(LauncherEngineExecutor.decodeUtf8(new byte[] {(byte) 0xc3, (byte) 0x28}));
         DumbSlave agent = createAgent(j);
         assertFailure(
                 j, agent, "1.1.0", "error", 2, "complete", "report-only", "passed", 0, "execution=error exitCode=2");
@@ -1513,7 +1518,7 @@ class LauncherEngineExecutorTest {
                     .append("\",\"gate_outcome\":\"")
                     .append(outcome)
                     .append(
-                            "\",\"remediation\":\"Rotate password=top-secret-value and review arn:aws:iam::123456789012:role/admin.\"}");
+                            "\",\"remediation\":\"Rotate password=top-secret-value and review arn:aws:iam::123456789012:role/admin ghp_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA.\"}");
         }
         findingsJson.append(']');
         String scanAction = switch (mode) {

@@ -34,7 +34,7 @@
     <url>https://github.com/ic-governance-systems/cloudattack-jenkins-plugin</url>
   </scm>
   <properties>
-    <jenkins.version>2.568.3</jenkins.version>
+    <jenkins.version>2.580.3</jenkins.version>
     <java.level>21</java.level>
     <maven.compiler.release>21</maven.compiler.release>
     <spotless.check.skip>false</spotless.check.skip>
@@ -45,8 +45,8 @@
     <dependencies>
       <dependency>
         <groupId>io.jenkins.tools.bom</groupId>
-        <artifactId>bom-2.568.x</artifactId>
-        <version>7237.v5071b_f4589f1</version>
+        <artifactId>bom-2.580.x</artifactId>
+        <version>7436.v02974117228b_</version>
         <type>pom</type>
         <scope>import</scope>
       </dependency>

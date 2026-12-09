@@ -94,6 +94,7 @@ class CloudAttackReportingHarnessTest {
             assertTrue(json.contains("cloudattack-jenkins-report/v1"));
             assertTrue(json.contains("Rotate password=[REDACTED]"));
             assertFalse(json.contains("top-secret-value"));
+            assertFalse(json.contains("ghp_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"));
             assertFalse(json.contains("arn:aws:iam::123456789012"));
             assertFalse(json.contains("terraform.tfstate"));
 

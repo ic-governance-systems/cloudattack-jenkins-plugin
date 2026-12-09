@@ -6,10 +6,10 @@ The IAM input is a role inventory object containing a top-level `RoleDetailList`
 
 ## Compatibility
 
-- Minimum Jenkins: 2.568.3 LTS.
+- Minimum Jenkins: 2.580.3 LTS (patched after the October 2026 Jenkins core advisory).
 - Plugin development and compilation: Java 21.
 - Jenkins controller and agent runtime: Java 21 or 25, supported by the selected Jenkins baseline.
-- Maven: 3.9.6 or newer; this project uses the pinned Jenkins plugin parent 6.2250.va_d01d559a_209 and dependency BOM 7237.v5071b_f4589f1.
+- Maven: 3.9.6 or newer; this project uses the pinned Jenkins plugin parent 6.2250.va_d01d559a_209 and dependency BOM 7436.v02974117228b_.
 - Initial engine target: CloudAttack Community v1.1.0, manually provisioned by a Jenkins administrator.
 - Existing hosted execution qualification: Linux and Windows Jenkins Test Harness agents passed on the accepted CAJ4 commit. The CAJ5 additions have passed the local Windows qualification; the hosted rerun for those additions and independent Linux-agent owner qualification remain open. Hosted Harness agents exercise Jenkins Remoting but run on the controller's CI host. macOS, ARM and other platform combinations are not claimed as qualified.
 
@@ -49,3 +49,5 @@ All report pages and downloads require Jenkins `Item.READ` for the build or proj
 See `docs/development.md` for isolated development and local agent instructions, `docs/security-model.md` for trust requirements, and `docs/engine-integration.md` for the exact supported CLI contract.
 
 See [`docs/cross-platform-qualification.md`](docs/cross-platform-qualification.md) for the CAJ5 evidence matrix, known remote-process limits, Linux agent setup and the consolidated owner acceptance procedure.
+
+For the security boundary and current hardening review, see [`docs/threat-model.md`](docs/threat-model.md), [`docs/security-hardening.md`](docs/security-hardening.md), [`docs/secure-deployment.md`](docs/secure-deployment.md), and [`SECURITY.md`](SECURITY.md). The scanner process inherits the agent/build environment; do not bind credentials to scan jobs unless required. Jenkins job Configure permission can change the selected policy or remove the scanner step.

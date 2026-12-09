@@ -37,6 +37,8 @@ public final class CloudAttackRunAction implements Action, jenkins.model.RunActi
     private static final Pattern AWS_ARN = Pattern.compile("(?i)arn:[a-z0-9-]+:[^\\s<>\\\"']+");
     private static final Pattern AWS_ACCOUNT = Pattern.compile("(?<![0-9])[0-9]{12}(?![0-9])");
     private static final Pattern ACCESS_KEY = Pattern.compile("\\b(?:AKIA|ASIA)[A-Z0-9]{16}\\b");
+    private static final Pattern COMMON_TOKEN = Pattern.compile(
+            "(?i)\\b(?:gh[pousr]_[A-Za-z0-9]{20,255}|github_pat_[A-Za-z0-9_]{20,255}|glpat-[A-Za-z0-9_-]{20,}|xox[baprs]-[A-Za-z0-9-]{10,})\\b");
     private static final Pattern URL_CREDENTIAL = Pattern.compile("(?i)(://[^:/@\\s]+:)[^@/\\s]+(@)");
     private static final Set<String> SEVERITIES = Set.of("CRITICAL", "HIGH", "MEDIUM", "LOW", "OTHER");
     private static final Set<String> CHANGE_CLASSIFICATIONS =
@@ -323,6 +325,7 @@ public final class CloudAttackRunAction implements Action, jenkins.model.RunActi
                 .strip();
         clean = URL_CREDENTIAL.matcher(clean).replaceAll("$1[REDACTED]$2");
         clean = SECRET_ASSIGNMENT.matcher(clean).replaceAll("$1=[REDACTED]");
+        clean = COMMON_TOKEN.matcher(clean).replaceAll("[REDACTED]");
         clean = ACCESS_KEY.matcher(clean).replaceAll("[REDACTED]");
         clean = AWS_ARN.matcher(clean).replaceAll("[REDACTED]");
         clean = AWS_ACCOUNT.matcher(clean).replaceAll("[REDACTED]");

@@ -129,3 +129,7 @@ mvn -B clean verify "-Dcloudattack.test.engine=<absolute-path-to-cloudattack-v1.
 Do not build the engine into the plugin repository's Maven `target` directory. The engine is a test input only and is never bundled in the HPI. The fail-closed Surefire report guard requires the baseline executor cases, real-engine cases and CAJ5 remoting regressions to execute without skips; the single pre-existing Jenkins-generated properties skip is reported separately.
 
 The CAJ5 remote-agent tests use file markers with bounded waits rather than fixed delay assumptions. A concurrent scan case holds multiple scanner processes until each build has reached the launch point, then releases them and checks build, policy and report isolation. Active disconnect tests model Jenkins Harness Remoting loss/reconnect, not an independently deployed agent service. For current results and remaining owner checks, see [`cross-platform-qualification.md`](cross-platform-qualification.md).
+
+## CAJ6 security qualification
+
+The Harness uses Jenkins 2.580.3 LTS and BOM `7436.v02974117228b_`, the patched LTS baseline selected after reviewing the 2026-10-28 Jenkins core advisory. Run `mvn -B clean verify` with the pinned Community v1.1.0 test executable outside Maven `target`; hosted CI builds it from the pinned source revision in `.ci-engine` and stores the executable in runner temporary storage. Review [`security-hardening.md`](security-hardening.md) for dependency scope, advisories and residual risks. Do not run security tests against production infrastructure or real customer data.

@@ -42,6 +42,16 @@ The plugin-generated JSON is `cloudattack-jenkins-report/v1`. SARIF maps safe fi
 
 Production dependencies remain limited to Jenkins APIs and `structs` for the Pipeline symbol. Jenkins Test Harness and JUnit are test-scoped. No CloudAttack module, source, executable, network client, cloud SDK or telemetry dependency is present.
 
+## CAJ6 security boundaries
+
+The scanner output parser rejects malformed UTF-8 and JSON nesting deeper than 64 before constructing JSON objects. It retains the 16 MiB output bound and validates schema, counts, enums, field lengths and cross-field consistency. Report display redaction includes common GitHub, GitLab and Slack token forms in addition to existing secret assignments, AWS identifiers, access-key patterns and URL credentials. These are heuristic safeguards; they do not replace the engine redaction contract or OS trust.
+
+The build step's `Launcher` inherits its agent/build environment. The plugin neither logs values nor requests credentials, but a process can read variables explicitly bound to its Jenkins job. Jenkins process-launch APIs add overrides to inherited agent environment rather than providing a portable way to erase all inherited values. Use a dedicated agent and do not bind credentials to scan jobs unless necessary.
+
+Policy file and executable SHA-256 checks precede their later use by the CLI. A writer with access to those locations can race replacement. Plugin policy enforcement also remains optional at job level: Jenkins `Configure` permission can change policy selection or remove the scanner step. See [`threat-model.md`](threat-model.md), [`security-hardening.md`](security-hardening.md), and [`secure-deployment.md`](secure-deployment.md).
+
+The minimum Test Harness Jenkins baseline is 2.580.3 LTS, paired with BOM `7436.v02974117228b_`, to avoid qualifying against core versions affected by the October 2026 advisory. Deployments must still install current Jenkins security updates.
+
 ## Qualification boundary
 
 The implementation has deterministic synthetic fixtures for its command/process/report contract and a real v1.1.0 integration regression. CAJ3 owner acceptance and hosted Linux/Windows CI are complete on signed commit `90a644973593df33b64c0bfbd7f97f219585c9a7`, run `47798961658`. Neither milestone qualifies platforms outside the tested Linux and Windows CI matrix or the owner's Windows agent. CAJ4 reporting extends those boundaries; see `docs/roadmap.md` for current qualification status.
