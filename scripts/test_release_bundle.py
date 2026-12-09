@@ -5,11 +5,13 @@ from __future__ import annotations
 
 import hashlib
 import io
+import os
 import json
 import subprocess
 import tempfile
 import unittest
 import zipfile
+from functools import partial
 from pathlib import Path
 
 import prepare_release_bundle as prepare
@@ -91,18 +93,23 @@ class ReleaseVersionTests(unittest.TestCase):
     def test_real_full_and_shallow_git_metadata(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            subprocess.run(["git", "init", str(root / "full")], check=True, capture_output=True)
+            clean_git_env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+            subprocess.run(["git", "init", str(root / "full")], check=True, capture_output=True, env=clean_git_env)
             full = root / "full"
-            subprocess.run(["git", "-C", str(full), "config", "user.name", "Test"], check=True)
-            subprocess.run(["git", "-C", str(full), "config", "user.email", "test@example.invalid"], check=True)
+            subprocess.run(["git", "-C", str(full), "config", "user.name", "Test"], check=True, env=clean_git_env)
+            subprocess.run(["git", "-C", str(full), "config", "user.email", "test@example.invalid"], check=True, env=clean_git_env)
             (full / "input.txt").write_text("fixture\n", encoding="utf-8")
-            subprocess.run(["git", "-C", str(full), "add", "input.txt"], check=True)
-            subprocess.run(["git", "-C", str(full), "commit", "-m", "fixture"], check=True, capture_output=True)
-            sha = subprocess.run(["git", "-C", str(full), "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
-            self.assertGreater(release_version.commit_timestamp(sha)[0], 0)
+            subprocess.run(["git", "-C", str(full), "add", "input.txt"], check=True, env=clean_git_env)
+            subprocess.run(["git", "-C", str(full), "commit", "-m", "fixture"], check=True, capture_output=True, env=clean_git_env)
+            sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=full, check=True, capture_output=True, text=True, env=clean_git_env).stdout.strip()
+            expected = int(subprocess.run(["git", "show", "-s", "--format=%ct", sha], cwd=full, check=True, capture_output=True, text=True, env=clean_git_env).stdout.strip())
+            self.assertEqual(expected, release_version.commit_timestamp(sha, run=partial(subprocess.run, cwd=full, env=clean_git_env))[0])
             shallow = root / "shallow"
-            subprocess.run(["git", "clone", "--depth", "1", f"file://{full.as_posix()}", str(shallow)], check=True, capture_output=True)
-            self.assertGreater(release_version.commit_timestamp(sha)[0], 0)
+            subprocess.run(["git", "clone", "--depth", "1", full.as_uri(), str(shallow)], check=True, capture_output=True, env=clean_git_env)
+            shallow_flag = subprocess.run(["git", "rev-parse", "--is-shallow-repository"], cwd=shallow, check=True, capture_output=True, text=True, env=clean_git_env).stdout.strip()
+            self.assertEqual("true", shallow_flag)
+            shallow_expected = int(subprocess.run(["git", "show", "-s", "--format=%ct", sha], cwd=shallow, check=True, capture_output=True, text=True, env=clean_git_env).stdout.strip())
+            self.assertEqual(shallow_expected, release_version.commit_timestamp(sha, run=partial(subprocess.run, cwd=shallow, env=clean_git_env))[0])
 
 
 class ReleaseBundleTests(unittest.TestCase):
