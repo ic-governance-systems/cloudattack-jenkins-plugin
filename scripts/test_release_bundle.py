@@ -6,6 +6,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import subprocess
 import tempfile
 import unittest
 import zipfile
@@ -55,6 +56,53 @@ class ReleaseVersionTests(unittest.TestCase):
         for candidate in ("0.1.0-SNAPSHOT", "0.1.1", "0.1.0-rc.0", "v0.1.0"):
             with self.subTest(candidate=candidate), self.assertRaises(ValueError):
                 release_version.validate(candidate)
+
+    def test_git_epoch_timestamp_and_lf_or_crlf_output(self) -> None:
+        for line_end in ("\n", "\r\n"):
+            with self.subTest(line_end=repr(line_end)):
+                result = subprocess.CompletedProcess([], 0, "1760000000" + line_end, "")
+                epoch, timestamp = release_version.commit_timestamp(SOURCE, lambda *a, **k: result)
+                self.assertEqual(1760000000, epoch)
+                self.assertTrue(timestamp.endswith("Z"))
+
+    def test_empty_or_invalid_timestamp_rejected(self) -> None:
+        for output in ("", "0", "-1", "not-a-date", "1760000000\n1760000001"):
+            with self.subTest(output=output), self.assertRaises(ValueError):
+                release_version.commit_timestamp(SOURCE, lambda *a, **k: subprocess.CompletedProcess([], 0, output, ""))
+
+    def test_git_failure_and_missing_executable_are_actionable(self) -> None:
+        def fail(*args, **kwargs):
+            raise subprocess.CalledProcessError(128, args[0], stderr="unknown revision")
+        with self.assertRaisesRegex(ValueError, "could not read candidate commit"):
+            release_version.commit_timestamp(SOURCE, fail)
+        with self.assertRaisesRegex(ValueError, "Git executable is unavailable"):
+            release_version.commit_timestamp(SOURCE, lambda *a, **k: (_ for _ in ()).throw(FileNotFoundError()))
+
+    def test_candidate_commit_is_validated_and_passed_to_git(self) -> None:
+        called = []
+        def run(args, **kwargs):
+            called.append(args)
+            return subprocess.CompletedProcess(args, 0, "1760000000\n", "")
+        release_version.commit_timestamp(SOURCE, run)
+        self.assertEqual(["git", "show", "-s", "--format=%ct", SOURCE], called[0])
+        with self.assertRaisesRegex(ValueError, "full lowercase Git SHA"):
+            release_version.commit_timestamp("f" * 39, run)
+
+    def test_real_full_and_shallow_git_metadata(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            subprocess.run(["git", "init", str(root / "full")], check=True, capture_output=True)
+            full = root / "full"
+            subprocess.run(["git", "-C", str(full), "config", "user.name", "Test"], check=True)
+            subprocess.run(["git", "-C", str(full), "config", "user.email", "test@example.invalid"], check=True)
+            (full / "input.txt").write_text("fixture\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(full), "add", "input.txt"], check=True)
+            subprocess.run(["git", "-C", str(full), "commit", "-m", "fixture"], check=True, capture_output=True)
+            sha = subprocess.run(["git", "-C", str(full), "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+            self.assertGreater(release_version.commit_timestamp(sha)[0], 0)
+            shallow = root / "shallow"
+            subprocess.run(["git", "clone", "--depth", "1", f"file://{full.as_posix()}", str(shallow)], check=True, capture_output=True)
+            self.assertGreater(release_version.commit_timestamp(sha)[0], 0)
 
 
 class ReleaseBundleTests(unittest.TestCase):

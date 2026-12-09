@@ -19,8 +19,6 @@ def main() -> int:
                 "tests have no reportable results, so this is a Maven/build-phase failure, "
                 "not a reported test assertion failure."
             )
-        elif maven_outcome == "success":
-            message = "Maven clean verify succeeded but produced no Surefire XML reports; failing closed."
         elif maven_outcome == "skipped":
             message = "Maven clean verify was skipped because a prerequisite failed; no tests ran and no Surefire reports are expected. The workflow remains failed."
         elif maven_outcome == "success":
