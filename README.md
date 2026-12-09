@@ -11,11 +11,11 @@ The IAM input is a role inventory object containing a top-level `RoleDetailList`
 - Jenkins controller and agent runtime: Java 21 or 25, supported by the selected Jenkins baseline.
 - Maven: 3.9.6 or newer; this project uses the pinned Jenkins plugin parent 6.2250.va_d01d559a_209 and dependency BOM 7436.v02974117228b_.
 - Initial engine target: CloudAttack Community v1.1.0, manually provisioned by a Jenkins administrator.
-- Existing hosted execution qualification: Linux and Windows Jenkins Test Harness agents passed on the accepted CAJ4 commit. The CAJ5 additions have passed the local Windows qualification; the hosted rerun for those additions and independent Linux-agent owner qualification remain open. Hosted Harness agents exercise Jenkins Remoting but run on the controller's CI host. macOS, ARM and other platform combinations are not claimed as qualified.
+- Hosted CAJ5 and CAJ6 CI passed on Ubuntu and Windows Jenkins Test Harness agents. The signed CAJ6 commit and run `48269886697` passed Maven verify, the Surefire report guard, and artifact upload on both OS jobs. Artifact metadata is available, but payload downloads were denied to the current workspace identity; see [`docs/roadmap.md`](docs/roadmap.md). Hosted Harness agents exercise Remoting but run on the controller's CI host. An independently deployed Linux agent and its service restart remain owner acceptance gates. macOS, ARM, and other platform combinations are not claimed as Jenkins-qualified.
 
 ## Licence separation
 
-This plugin is MIT licensed. CloudAttack Community is separately distributed under its own licence. Engine source and executables are not copied or bundled in the HPI. Formal Jenkins hosting and licensing approval remains pending.
+This plugin is MIT licensed and existing Community plugin functionality remains free. CloudAttack Community is separately distributed under its own licence. Engine source and executables are not copied or bundled in the HPI. Formal Jenkins hosting and licensing approval remains pending; official Update Center availability is not claimed. See the [dependency inventory and advisory assessment](docs/dependency-inventory.md).
 
 ## Build and verify
 
@@ -25,7 +25,7 @@ Use Java 21 and Maven 3.9.6 or newer:
 mvn -B clean verify
 ```
 
-The installable HPI is written to `target/cloudattack.hpi`. CI runs verification and uploads test reports and the HPI; CI does not publish releases.
+Development builds use `0.1.0-SNAPSHOT` and write `target/cloudattack.hpi`. The manual candidate workflow accepts `0.1.0-rc.N` or `0.1.0`, qualifies both OSes, and creates a checksum/SBOM/provenance bundle. It neither creates release tags nor publishes. Release publication requires a separately approved, owner-signed annotated tag and a protected GitHub environment. See the [release process](docs/release-process.md), [release qualification](docs/release-qualification.md), [artifact verification](docs/artifact-verification.md), [dependency inventory](docs/dependency-inventory.md), [installation](docs/installation.md), and [quickstart](docs/quickstart.md).
 
 ## Configure and run
 

@@ -2,12 +2,12 @@
 
 ## Toolchain and compatibility
 
-- Minimum Jenkins baseline: 2.568.3 LTS.
+- Minimum Jenkins baseline: 2.580.3 LTS.
 - Development and compilation Java: 21.
 - Runtime Java: 21 or 25 for controller and agent on this Jenkins baseline.
 - Maven: 3.9.6 or newer; the development environment has Maven 3.9.9.
 - Jenkins plugin parent: `org.jenkins-ci.plugins:plugin:6.2250.va_d01d559a_209`.
-- Jenkins dependency BOM: `io.jenkins.tools.bom:bom-2.568.x:7237.v5071b_f4589f1`.
+- Jenkins dependency BOM: `io.jenkins.tools.bom:bom-2.580.x:7436.v02974117228b_`.
 - Initial engine integration: separately distributed CloudAttack Community v1.1.0.
 
 The Jenkins LTS, parent and BOM are pinned together. The plugin artifact ID `cloudattack` was checked against the official Jenkins Update Center index on 2026-12-05; check again before hosting review. No engine dependencies or binaries are in the project.
@@ -22,7 +22,9 @@ mvn -B clean verify "-Dcloudattack.test.engine=<absolute-path-to-v1.1.0-cli>"
 
 The engine path is required for the real v1.1.0 integration regression. The CI workflow checks out the read-only Community v1.1.0 source tag, builds a platform CLI into the runner's temporary directory, and supplies that path to Maven. For a local run, set the property to a separately verified v1.1.0 CLI. This must compile production and test code, execute unit and Jenkins Test Harness tests, run parent-managed static checks, and package `target/cloudattack.hpi`. Do not skip test, SpotBugs, or Spotless checks for qualification.
 
-The Windows executor fixtures use a Java-only synthetic scanner packaged as a native app image by the JDK's `jpackage` on the Jenkins test agent; Linux uses an executable synthetic fixture. These cover adapter behavior without standing in for the real-engine regression, which invokes the pinned v1.1.0 CLI directly and through the Jenkins builder. CI runs the full command on `ubuntu-latest` and `windows-latest`. The fail-closed Surefire guard requires all 14 `LauncherEngineExecutorTest` cases, including the real-engine case, and all 3 `CloudAttackReportingHarnessTest` cases to execute without skips. The reporting Harness opens actual Jenkins build and project report URLs, exercises filtering, exports and authorization, and checks controller restart persistence and build deletion.
+The Windows executor fixtures use a Java-only synthetic scanner packaged as a native app image by the JDK's `jpackage` on the Jenkins test agent; Linux uses an executable synthetic fixture. These cover adapter behavior without standing in for the real-engine regression, which invokes the pinned v1.1.0 CLI directly and through the Jenkins builder. CI runs the full command on `ubuntu-latest` and `windows-latest`. The fail-closed Surefire guard requires all 19 `LauncherEngineExecutorTest` cases, including the pinned real-engine and CAJ5 remoting cases, and all 3 `CloudAttackReportingHarnessTest` cases to execute without skips. The reporting Harness opens actual Jenkins build and project report URLs, exercises filtering, exports and authorization, and checks controller restart persistence and build deletion.
+
+Development uses the Maven CI-friendly `revision` and `changelist` properties. Defaults are `0.1.0-SNAPSHOT`; `-Dchangelist=-rc.1` produces the initial candidate version `0.1.0-rc.1`. Candidate builds set `project.build.outputTimestamp` to the exact source commit timestamp, add the full source SHA to the HPI manifest, and remove private snapshot descriptions. Run `mvn -B help:evaluate -Dexpression=project.version -q -DforceStdout` to inspect the effective version. See [`release-process.md`](release-process.md).
 
 The reporting Harness uses only synthetic inputs and scanner fixtures except for the existing pinned real-engine integration regression. It does not require or alter the retained owner Jenkins home. Report action data is serialized with the Jenkins build; use the Harness restart/delete tests when changing action persistence or report lifecycle code. The project dashboard history limit is 30; do not add an indexer or unbounded history walk.
 

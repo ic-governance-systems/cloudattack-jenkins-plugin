@@ -1,0 +1,248 @@
+name: Release candidate qualification
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Candidate version (0.1.0-rc.N, or 0.1.0 for final-candidate qualification)
+        type: string
+        required: true
+        default: 0.1.0-rc.1
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-candidate-${{ github.ref }}-${{ inputs.version }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: verify (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        include:
+          - os: ubuntu-latest
+            engine_suffix: ''
+          - os: windows-latest
+            engine_suffix: '.exe'
+    steps:
+      - name: Check out exact candidate source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Validate candidate version, branch, and source identity
+        id: metadata
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: python scripts/release_version.py
+
+      - name: Check out pinned Community test source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ic-governance-systems/cloudattack-community
+          ref: 5862f5a61ca865170a2fca8566a32d114ba90e97
+          path: .ci-engine/cloudattack-community-v1.1.0
+          persist-credentials: false
+
+      - name: Set up Go from pinned engine source
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: .ci-engine/cloudattack-community-v1.1.0/go.mod
+          cache: false
+
+      - name: Set up Java 21
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: |
+            pom.xml
+            .github/workflows/release-candidate.yml
+
+      - name: Run release tooling boundary tests
+        run: python -m unittest discover -s scripts -p 'test_release*.py' -v
+
+      - name: Build pinned Community v1.1.0 test engine (Linux)
+        if: matrix.os == 'ubuntu-latest'
+        working-directory: .ci-engine/cloudattack-community-v1.1.0
+        shell: bash
+        env:
+          CLOUDATTACK_TEST_ENGINE: ${{ runner.temp }}/cloudattack-community-v1.1.0
+        run: >-
+          go build -trimpath
+          -ldflags "-X=cloudattack-community/internal/version.Current=1.1.0 -X=cloudattack-community/internal/version.Revision=5862f5a61ca865170a2fca8566a32d114ba90e97 -X=cloudattack-community/internal/version.BuildDate=integration-test"
+          -o "$CLOUDATTACK_TEST_ENGINE" ./cmd/cloudattack
+
+      - name: Build pinned Community v1.1.0 test engine (Windows)
+        if: matrix.os == 'windows-latest'
+        working-directory: .ci-engine/cloudattack-community-v1.1.0
+        shell: pwsh
+        env:
+          CLOUDATTACK_TEST_ENGINE: ${{ runner.temp }}/cloudattack-community-v1.1.0.exe
+        run: >-
+          go build -trimpath
+          -ldflags "-X=cloudattack-community/internal/version.Current=1.1.0 -X=cloudattack-community/internal/version.Revision=5862f5a61ca865170a2fca8566a32d114ba90e97 -X=cloudattack-community/internal/version.BuildDate=integration-test"
+          -o "$env:CLOUDATTACK_TEST_ENGINE" ./cmd/cloudattack
+
+      - name: Verify, test, run static checks, and package candidate HPI
+        id: verify
+        env:
+          CLOUDATTACK_TEST_ENGINE: ${{ runner.temp }}/cloudattack-community-v1.1.0${{ matrix.engine_suffix }}
+        run: >-
+          mvn -B clean verify
+          "-Drevision=${{ steps.metadata.outputs.revision }}"
+          "-Dchangelist=${{ steps.metadata.outputs.changelist }}"
+          "-Dbuild.revision=${{ github.sha }}"
+          "-Dproject.build.outputTimestamp=${{ steps.metadata.outputs.output_timestamp }}"
+          "-Dplugin.version.description="
+          "-Dcloudattack.test.engine=${{ env.CLOUDATTACK_TEST_ENGINE }}"
+
+      - name: Generate CycloneDX 1.6 dependency inventory
+        if: steps.verify.outcome == 'success'
+        run: >-
+          mvn -B
+          "-Drevision=${{ steps.metadata.outputs.revision }}"
+          "-Dchangelist=${{ steps.metadata.outputs.changelist }}"
+          org.cyclonedx:cyclonedx-maven-plugin:2.9.1:makeBom
+          -DincludeTestScope=false
+
+      - name: Prepare and verify candidate package
+        if: steps.verify.outcome == 'success' && runner.os == 'Windows'
+        env:
+          CANDIDATE_VERSION: ${{ steps.metadata.outputs.version }}
+          SOURCE_REVISION: ${{ github.sha }}
+          SOURCE_DATE: ${{ steps.metadata.outputs.output_timestamp }}
+          RUNNER_OS: ${{ runner.os }}
+        run: >-
+          python scripts/prepare_release_bundle.py
+          --hpi target/cloudattack.hpi
+          --sbom target/bom.json
+          --release-notes docs/releases/v0.1.0.md
+          --output target/release-package
+          --version "$env:CANDIDATE_VERSION"
+          --source-revision "$env:SOURCE_REVISION"
+          --output-timestamp "$env:SOURCE_DATE"
+        shell: pwsh
+
+      - name: Prepare and verify candidate package (Linux)
+        if: steps.verify.outcome == 'success' && runner.os == 'Linux'
+        env:
+          CANDIDATE_VERSION: ${{ steps.metadata.outputs.version }}
+          SOURCE_REVISION: ${{ github.sha }}
+          SOURCE_DATE: ${{ steps.metadata.outputs.output_timestamp }}
+          RUNNER_OS: ${{ runner.os }}
+        run: >-
+          python scripts/prepare_release_bundle.py
+          --hpi target/cloudattack.hpi
+          --sbom target/bom.json
+          --release-notes docs/releases/v0.1.0.md
+          --output target/release-package
+          --version "$CANDIDATE_VERSION"
+          --source-revision "$SOURCE_REVISION"
+          --output-timestamp "$SOURCE_DATE"
+
+      - name: Verify release package contents (Windows)
+        if: steps.verify.outcome == 'success' && runner.os == 'Windows'
+        env:
+          CANDIDATE_VERSION: ${{ steps.metadata.outputs.version }}
+          SOURCE_REVISION: ${{ github.sha }}
+          HPI_SHA256: ${{ hashFiles('target/release-package/cloudattack.hpi') }}
+        run: >-
+          python scripts/verify_release_bundle.py
+          --bundle target/release-package
+          --version "$env:CANDIDATE_VERSION"
+          --source-revision "$env:SOURCE_REVISION"
+          --hpi-sha256 "$env:HPI_SHA256"
+        shell: pwsh
+
+      - name: Verify release package contents (Linux)
+        if: steps.verify.outcome == 'success' && runner.os == 'Linux'
+        env:
+          CANDIDATE_VERSION: ${{ steps.metadata.outputs.version }}
+          SOURCE_REVISION: ${{ github.sha }}
+          HPI_SHA256: ${{ hashFiles('target/release-package/cloudattack.hpi') }}
+        run: >-
+          python scripts/verify_release_bundle.py
+          --bundle target/release-package
+          --version "$CANDIDATE_VERSION"
+          --source-revision "$SOURCE_REVISION"
+          --hpi-sha256 "$HPI_SHA256"
+
+      - name: Report Surefire results and require executor suites
+        if: always()
+        env:
+          MAVEN_VERIFY_OUTCOME: ${{ steps.verify.outcome }}
+        run: python .github/scripts/report-surefire.py target/surefire-reports
+
+      - name: Upload candidate HPI, SBOM, checksum, provenance, and notes
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cloudattack-release-${{ inputs.version }}-${{ matrix.os }}
+          path: target/release-package/**
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Upload Surefire and Failsafe reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cloudattack-release-reports-${{ inputs.version }}-${{ matrix.os }}
+          path: |
+            target/surefire-reports/**
+            target/failsafe-reports/**
+          if-no-files-found: warn
+          retention-days: 30
+
+  attest-ubuntu-candidate:
+    name: attest canonical Ubuntu candidate
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      attestations: write
+      contents: read
+      id-token: write
+    steps:
+      - name: Check out release verification tools
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Download the successful Ubuntu candidate bundle
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE_VERSION: ${{ inputs.version }}
+        run: >-
+          gh run download "$GITHUB_RUN_ID"
+          --repo "$GITHUB_REPOSITORY"
+          --name "cloudattack-release-${CANDIDATE_VERSION}-ubuntu-latest"
+          --dir "$RUNNER_TEMP/candidate"
+
+      - name: Verify the downloaded Ubuntu bundle against the run source
+        env:
+          CANDIDATE_VERSION: ${{ inputs.version }}
+          SOURCE_REVISION: ${{ github.sha }}
+        run: >-
+          python scripts/verify_release_bundle.py
+          --bundle "$RUNNER_TEMP/candidate"
+          --version "$CANDIDATE_VERSION"
+          --source-revision "$SOURCE_REVISION"
+          --hpi-sha256 "$(python -c 'import json,os; print(json.load(open(os.path.join(os.environ["RUNNER_TEMP"],"candidate","build-provenance.json"))) ["plugin"]["hpiSha256"])')"
+
+      - name: Generate provenance and SBOM attestations
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-path: ${{ runner.temp }}/candidate/cloudattack.hpi
+          sbom-path: ${{ runner.temp }}/candidate/cloudattack-sbom.json

@@ -64,7 +64,7 @@ The HPI is plugin version `0.1.0-SNAPSHOT`, size 100,760 bytes, SHA-256 `1345FB7
 
 ## Supported setup and engine requirements
 
-- Jenkins baseline: 2.568.3 or newer; plugin build/CI uses Java 21.
+- Jenkins baseline: 2.580.3 or newer; plugin build/CI uses Java 21.
 - Provision a CloudAttack Community v1.1.0 executable manually on each eligible agent. The plugin does not download or bundle it.
 - Configure an absolute agent executable path, expected version, administrator-verified SHA-256 and bounded timeout in **Manage Jenkins > Tools**. Use agent-specific tool locations when paths differ.
 - Protect the executable and trusted baseline/exception directories with OS permissions that prevent job identities from writing them.
@@ -72,9 +72,9 @@ The HPI is plugin version `0.1.0-SNAPSHOT`, size 100,760 bytes, SHA-256 `1345FB7
 - Inputs are workspace-relative AWS IAM role inventory JSON or Terraform plan JSON. IAM JSON must include `RoleDetailList` or `Roles`; standalone IAM policy documents are rejected.
 - No guarantee is made that an agent-side child process is terminated if the agent is unreachable. Once connectivity returns, failed/incomplete builds remain failed; interrupted scans do not resume automatically.
 
-## Consolidated owner qualification (CAJ4–CAJ6)
+## Consolidated owner qualification (CAJ4–CAJ7)
 
-Perform this once in an isolated Jenkins test environment with synthetic project data. Do not use employer data or production infrastructure. CAJ6 Harness qualification is complete locally; this procedure is live owner acceptance, not a request to repeat completed CAJ2/CAJ3 demonstrations.
+Perform this once in an isolated personal Jenkins test environment with synthetic project data. Do not use employer data or production infrastructure. Use an owner-approved candidate only after the CAJ7 source is signed and the manual Ubuntu/Windows candidate workflow succeeds. CAJ6 Harness qualification is complete; this procedure is live owner acceptance, not a request to repeat completed CAJ2/CAJ3 demonstrations.
 
 ### 1. Add an independent Linux agent
 
@@ -88,13 +88,25 @@ Create one disposable Freestyle job restricted to `cloudattack-linux-qa`. Select
 
 The Jenkins Harness already provides deterministic concurrency coverage with a bounded file barrier: two policy-distinct jobs run simultaneously on one two-executor agent and another runs on a second agent. In the owner session, if desired, trigger separate synthetic-input jobs on available agents and verify each report remains attached to its own build; do not treat a non-overlapping live run as evidence of concurrency. Exercise a normal Jenkins abort, an agent disconnect/reconnect in the disposable test environment, and a subsequent successful scan. Do not interpret agent disconnection as proof that an unreachable OS process was killed.
 
-### 3. Complete the remaining CAJ4 owner checks
+### 3. Restart the independent agent service
+
+On the Ubuntu VM, use the actual service unit configured for the agent. For a unit named `jenkins-agent`, run `sudo systemctl restart jenkins-agent` followed by `sudo systemctl is-active --quiet jenkins-agent && echo active`. If the agent was launched interactively instead of by systemd, stop and start it using that documented launch command. Confirm Jenkins shows `cloudattack-linux-qa` connected, then run the safe-plan scan again and require a complete report and SUCCESS. Retain the OS/architecture, service restart timestamp and subsequent build link; do not retain the Remoting secret or agent command line if it contains credentials.
+
+### 4. Complete the remaining CAJ4 owner checks
 
 Use the same report-bearing builds to perform the direct build page, authorized JSON/SARIF download, unauthorized direct-URL, controller-restart and retention checks listed above. Confirm the project-level view still looks as accepted. No repeated CAJ2/CAJ3 runtime policy demonstrations are required.
 
-### 4. Complete CAJ6 deployment checks
+### 5. Complete CAJ6 deployment checks
 
 Install the CAJ6-qualified plugin on the disposable controller running Jenkins 2.580.3 or newer, and confirm the Java 21 baseline used for qualification. Confirm the agent-reported CLI version, pinned engine revision and locally verified SHA-256 before running the Linux matrix. Inspect only synthetic scan reports and verify no test token, credential, raw input or agent path appears in console output, persisted reports or downloads. Confirm the private vulnerability-reporting route is configured before any public release; `SECURITY.md` intentionally does not invent a contact address or response SLA. After CAJ4 report checks, restart the controller, confirm report reload, delete a disposable build, and verify its report disappears under deletion/retention.
+
+### 6. Complete CAJ7 distribution and upgrade checks
+
+Use the exact Ubuntu candidate HPI only after the release-candidate workflow succeeds for the signed source commit on both Ubuntu and Windows. Download the HPI, `SHA256SUMS`, SBOM and provenance from that same workflow run. Follow [`installation.md`](installation.md) and [`artifact-verification.md`](artifact-verification.md): verify the checksum and GitHub attestation, install the separately declared `structs` dependency, then install through **Manage Jenkins > Plugins > Advanced** into a fresh Jenkins 2.580.3 / Java 21 home. Confirm the displayed CloudAttack Security version and Tools/build-step availability. The local `0.1.0-rc.1` HPI recorded elsewhere is not an approved distribution artifact.
+
+For upgrade compatibility, create a second disposable Jenkins home from a synthetic copy of the development configuration. Back it up before changing core or plugin. Upgrade that copy to Jenkins 2.580.3 and the candidate HPI; verify the CLI and policy installations, saved Freestyle selections, old builds without reports, and any persisted report actions. Run one safe scan after upgrade. If any rollback path is needed, restore the verified backup instead of assuming that downgrading core or plugin is safe. Confirm the declared minimum by checking that a Jenkins version below 2.580.3 rejects the plugin; do not infer behavior for every newer Jenkins version.
+
+Before release approval, verify in repository settings that private vulnerability reporting is enabled or an approved private contact is published, dependency alerts/updates are configured, and immutable releases are enabled. Check available secret-scanning and push-protection controls without assuming they are enabled. Review and accept the residual risks in [`threat-model.md`](threat-model.md) and [`secure-deployment.md`](secure-deployment.md), including job Configure policy/step changes, trusted-directory ownership, file check/use races, inherited environment, heuristic redaction and unreachable-agent process termination. Do not create a tag, GitHub Release or Update Center submission as part of this acceptance session.
 
 Record node OS/architecture, agent launch mechanism, engine version/build revision, installation digest, build numbers and outcomes. Redact secrets, agent connection details and infrastructure data from any evidence shared outside the test controller.
 
@@ -112,5 +124,5 @@ Record node OS/architecture, agent launch mechanism, engine version/build revisi
 
 ## CAJ6 security boundaries
 
-The CAJ6 working tree raises the Jenkins core minimum to 2.580.3 LTS after review of the 2026-10-28 core advisory. The scanner process inherits agent/build environment variables, so credential bindings should be absent from scan jobs. Harness tests establish Remoting and parser behavior; they do not prove process cleanup after an agent host becomes unreachable or qualify a separately deployed Ubuntu agent service. See [`threat-model.md`](threat-model.md) for the security assessment and this document's consolidated owner procedure for pending live checks.
+The qualified Jenkins core minimum is 2.580.3 LTS, selected after review of the 2026-10-28 core advisory. The scanner process inherits agent/build environment variables, so credential bindings should be absent from scan jobs. Harness tests establish Remoting and parser behavior; they do not prove process cleanup after an agent host becomes unreachable or qualify a separately deployed Ubuntu agent service. See [`threat-model.md`](threat-model.md) for the security assessment and this document's consolidated owner procedure for pending live checks.
 

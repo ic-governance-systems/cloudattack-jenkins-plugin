@@ -1,5 +1,7 @@
 # CloudAttack input examples and accepted Jenkins checks
 
+New users: start with [installation](../docs/installation.md), then follow the [first-scan quickstart](../docs/quickstart.md). This repository has not received official Jenkins Update Center approval; use only a reviewed candidate HPI with its verification files.
+
 These files are workspace-relative examples for the Jenkins **CloudAttack Security** build step. The IAM samples use the v1.1.0 role-inventory contract. The Terraform and incomplete-analysis files are copied unchanged from the verified `cloudattack-community` v1.1.0 tag; that engine repository remains read-only and no engine files or dependencies are included here.
 
 ## Supported input shapes

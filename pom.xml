@@ -9,7 +9,7 @@
   </parent>
   <groupId>io.jenkins.plugins</groupId>
   <artifactId>cloudattack</artifactId>
-  <version>0.1.0-SNAPSHOT</version>
+  <version>${revision}${changelist}</version>
   <packaging>hpi</packaging>
   <name>CloudAttack Security</name>
   <description>Native Jenkins integration for administrator-managed CloudAttack Community scans on build agents.</description>
@@ -34,6 +34,10 @@
     <url>https://github.com/ic-governance-systems/cloudattack-jenkins-plugin</url>
   </scm>
   <properties>
+    <revision>0.1.0</revision>
+    <changelist>-SNAPSHOT</changelist>
+    <build.revision>development</build.revision>
+    <project.build.outputTimestamp>2000-01-01T00:00:00Z</project.build.outputTimestamp>
     <jenkins.version>2.580.3</jenkins.version>
     <java.level>21</java.level>
     <maven.compiler.release>21</maven.compiler.release>
@@ -85,4 +89,19 @@
       <url>https://repo.jenkins-ci.org/public/</url>
     </pluginRepository>
   </pluginRepositories>
+  <build>
+    <plugins>
+      <plugin>
+        <groupId>org.jenkins-ci.tools</groupId>
+        <artifactId>maven-hpi-plugin</artifactId>
+        <configuration>
+          <archive>
+            <manifestEntries>
+              <Implementation-Build>${build.revision}</Implementation-Build>
+            </manifestEntries>
+          </archive>
+        </configuration>
+      </plugin>
+    </plugins>
+  </build>
 </project>

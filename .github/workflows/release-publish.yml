@@ -1,0 +1,183 @@
+name: Publish approved CloudAttack release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Exact qualified version (0.1.0 or 0.1.0-rc.N)
+        type: string
+        required: true
+      candidate_run_id:
+        description: Successful release-candidate qualification run ID
+        type: string
+        required: true
+      source_revision:
+        description: Full commit SHA qualified by that run
+        type: string
+        required: true
+      hpi_sha256:
+        description: Exact canonical Ubuntu HPI SHA-256
+        type: string
+        required: true
+      publish_confirmation:
+        description: Type PUBLISH v<version> after reviewing the candidate evidence
+        type: string
+        required: true
+      immutable_releases_confirmation:
+        description: Confirm GitHub repository immutable releases are enabled
+        type: choice
+        options:
+          - not-confirmed
+          - enabled
+        required: true
+        default: not-confirmed
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloudattack-release-publication
+  cancel-in-progress: false
+
+jobs:
+  verify-candidate:
+    name: Verify candidate evidence before owner approval
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      attestations: read
+      contents: read
+    steps:
+      - name: Check out release verification tools
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Validate candidate run, signed tag, and version uniqueness
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ inputs.version }}
+          CANDIDATE_RUN_ID: ${{ inputs.candidate_run_id }}
+          SOURCE_REVISION: ${{ inputs.source_revision }}
+          HPI_SHA256: ${{ inputs.hpi_sha256 }}
+          PUBLISH_CONFIRMATION: ${{ inputs.publish_confirmation }}
+          GITHUB_RELEASE_IMMUTABILITY: ${{ inputs.immutable_releases_confirmation }}
+        run: python scripts/validate_release_candidate.py
+
+      - name: Download canonical Ubuntu candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE_RUN_ID: ${{ inputs.candidate_run_id }}
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: >-
+          gh run download "$CANDIDATE_RUN_ID"
+          --repo "$GITHUB_REPOSITORY"
+          --name "cloudattack-release-${RELEASE_VERSION}-ubuntu-latest"
+          --dir "$RUNNER_TEMP/candidate"
+
+      - name: Verify exact HPI, SBOM, checksums, and provenance metadata
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+          SOURCE_REVISION: ${{ inputs.source_revision }}
+          HPI_SHA256: ${{ inputs.hpi_sha256 }}
+        run: >-
+          python scripts/verify_release_bundle.py
+          --bundle "$RUNNER_TEMP/candidate"
+          --version "$RELEASE_VERSION"
+          --source-revision "$SOURCE_REVISION"
+          --hpi-sha256 "$HPI_SHA256"
+
+      - name: Verify HPI build attestation
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          gh attestation verify "$RUNNER_TEMP/candidate/cloudattack.hpi"
+          --repo "$GITHUB_REPOSITORY"
+          --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release-candidate.yml"
+
+      - name: Verify CycloneDX SBOM attestation
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          gh attestation verify "$RUNNER_TEMP/candidate/cloudattack-sbom.json"
+          --repo "$GITHUB_REPOSITORY"
+          --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release-candidate.yml"
+          --predicate-type https://cyclonedx.org/bom
+
+  publish:
+    name: Publish the already-qualified canonical artifact
+    needs: verify-candidate
+    runs-on: ubuntu-latest
+    environment: cloudattack-release
+    permissions:
+      actions: read
+      attestations: read
+      contents: write
+    steps:
+      - name: Check out release verification tools
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Recheck version and signed source tag after approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ inputs.version }}
+          CANDIDATE_RUN_ID: ${{ inputs.candidate_run_id }}
+          SOURCE_REVISION: ${{ inputs.source_revision }}
+          HPI_SHA256: ${{ inputs.hpi_sha256 }}
+          PUBLISH_CONFIRMATION: ${{ inputs.publish_confirmation }}
+          GITHUB_RELEASE_IMMUTABILITY: ${{ inputs.immutable_releases_confirmation }}
+        run: python scripts/validate_release_candidate.py
+
+      - name: Download the exact approved Ubuntu artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE_RUN_ID: ${{ inputs.candidate_run_id }}
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: >-
+          gh run download "$CANDIDATE_RUN_ID"
+          --repo "$GITHUB_REPOSITORY"
+          --name "cloudattack-release-${RELEASE_VERSION}-ubuntu-latest"
+          --dir "$RUNNER_TEMP/candidate"
+
+      - name: Reverify approved bytes and provenance
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+          SOURCE_REVISION: ${{ inputs.source_revision }}
+          HPI_SHA256: ${{ inputs.hpi_sha256 }}
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          python scripts/verify_release_bundle.py
+          --bundle "$RUNNER_TEMP/candidate"
+          --version "$RELEASE_VERSION"
+          --source-revision "$SOURCE_REVISION"
+          --hpi-sha256 "$HPI_SHA256"
+          && gh attestation verify "$RUNNER_TEMP/candidate/cloudattack.hpi"
+          --repo "$GITHUB_REPOSITORY"
+          --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release-candidate.yml"
+
+      - name: Create GitHub release from the signed owner tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ inputs.version }}
+          SOURCE_REVISION: ${{ inputs.source_revision }}
+        run: |
+          tag="v${RELEASE_VERSION}"
+          prerelease_args=()
+          if [[ "$RELEASE_VERSION" == *-rc.* ]]; then
+            prerelease_args+=(--prerelease)
+          fi
+          gh release create "$tag" \
+            "$RUNNER_TEMP/candidate/cloudattack.hpi" \
+            "$RUNNER_TEMP/candidate/SHA256SUMS" \
+            "$RUNNER_TEMP/candidate/cloudattack-sbom.json" \
+            "$RUNNER_TEMP/candidate/build-provenance.json" \
+            "$RUNNER_TEMP/candidate/release-notes.md" \
+            --verify-tag \
+            --target "$SOURCE_REVISION" \
+            --title "CloudAttack Jenkins Plugin $tag" \
+            --notes-file "$RUNNER_TEMP/candidate/release-notes.md" \
+            "${prerelease_args[@]}"
