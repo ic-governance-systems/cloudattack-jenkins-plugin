@@ -181,7 +181,7 @@ jobs:
       - name: Report Surefire results and require executor suites
         if: always()
         env:
-          MAVEN_VERIFY_OUTCOME: ${{ steps.verify.outcome }}
+          MAVEN_VERIFY_OUTCOME: ${{ steps.verify.outcome || 'skipped' }}
         run: python .github/scripts/report-surefire.py target/surefire-reports
 
       - name: Upload candidate HPI, SBOM, checksum, provenance, and notes

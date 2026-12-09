@@ -21,6 +21,10 @@ def main() -> int:
             )
         elif maven_outcome == "success":
             message = "Maven clean verify succeeded but produced no Surefire XML reports; failing closed."
+        elif maven_outcome == "skipped":
+            message = "Maven clean verify was skipped because a prerequisite failed; no tests ran and no Surefire reports are expected. The workflow remains failed."
+        elif maven_outcome == "success":
+            message = "Maven clean verify succeeded but produced no Surefire XML reports; failing closed."
         else:
             message = f"Maven outcome={maven_outcome}; no Surefire XML reports found in {report_dir}."
         print(message, file=sys.stderr)
