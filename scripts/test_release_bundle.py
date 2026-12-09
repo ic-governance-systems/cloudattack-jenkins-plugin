@@ -8,6 +8,7 @@ import io
 import os
 import json
 import subprocess
+import sys
 import tempfile
 import unittest
 import zipfile
@@ -15,6 +16,7 @@ from functools import partial
 from pathlib import Path
 
 import prepare_release_bundle as prepare
+import capture_hpi_digest
 import release_version
 import verify_release_bundle as verify
 
@@ -98,6 +100,7 @@ class ReleaseVersionTests(unittest.TestCase):
             full = root / "full"
             subprocess.run(["git", "-C", str(full), "config", "user.name", "Test"], check=True, env=clean_git_env)
             subprocess.run(["git", "-C", str(full), "config", "user.email", "test@example.invalid"], check=True, env=clean_git_env)
+            subprocess.run(["git", "-C", str(full), "config", "commit.gpgsign", "false"], check=True, env=clean_git_env)
             (full / "input.txt").write_text("fixture\n", encoding="utf-8")
             subprocess.run(["git", "-C", str(full), "add", "input.txt"], check=True, env=clean_git_env)
             subprocess.run(["git", "-C", str(full), "commit", "-m", "fixture"], check=True, capture_output=True, env=clean_git_env)
@@ -119,6 +122,37 @@ class ReleaseBundleTests(unittest.TestCase):
 
     def tearDown(self) -> None:
         self.temp.cleanup()
+
+    def make_package(self, hpi: Path, approved_digest: str, output: Path) -> subprocess.CompletedProcess[str]:
+        sbom = self.root / "cloudattack-sbom.json"
+        sbom.write_text(json.dumps({"bomFormat": "CycloneDX", "specVersion": "1.6", "components": []}), encoding="utf-8")
+        notes = self.root / "release-notes.md"
+        notes.write_text("draft", encoding="utf-8")
+        return subprocess.run(
+            [
+                sys.executable,
+                str(Path(prepare.__file__).resolve()),
+                "--hpi",
+                str(hpi),
+                "--sbom",
+                str(sbom),
+                "--release-notes",
+                str(notes),
+                "--output",
+                str(output),
+                "--version",
+                VERSION,
+                "--source-revision",
+                SOURCE,
+                "--approved-hpi-sha256",
+                approved_digest,
+                "--output-timestamp",
+                "2026-12-09T00:00:00Z",
+            ],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
 
     def test_accepts_expected_hpi(self) -> None:
         hpi = self.root / "candidate.hpi"
@@ -180,8 +214,113 @@ class ReleaseBundleTests(unittest.TestCase):
             "".join(f"{sha(self.root / name)}  {name}\n" for name in verify.FILES), encoding="ascii"
         )
         verify.verify(self.root, VERSION, SOURCE, hpi_hash)
-        with self.assertRaisesRegex(ValueError, "approved candidate digest"):
+        with self.assertRaisesRegex(ValueError, "HPI digest mismatch"):
             verify.verify(self.root, VERSION, SOURCE, "F" * 64)
+
+    def test_release_package_round_trip_uses_independently_captured_digest(self) -> None:
+        hpi = self.root / "target" / "cloudattack.hpi"
+        hpi.parent.mkdir()
+        fake_hpi(hpi)
+        approved, size = capture_hpi_digest.capture(hpi, VERSION, SOURCE)
+        self.assertEqual(hpi.stat().st_size, size)
+        bundle = self.root / "release-package"
+        result = self.make_package(hpi, approved, bundle)
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual(approved, sha(bundle / "cloudattack.hpi"))
+        verify.verify(bundle, VERSION, SOURCE, approved.lower())
+
+    def test_package_rejects_wrong_or_changed_hpi_after_digest_capture(self) -> None:
+        approved_hpi = self.root / "approved.hpi"
+        selected_hpi = self.root / "selected.hpi"
+        fake_hpi(approved_hpi)
+        approved, _ = capture_hpi_digest.capture(approved_hpi, VERSION, SOURCE)
+        fake_hpi(selected_hpi, MANIFEST.replace("CloudAttack Security", "Different HPI"))
+
+        wrong_selection = self.make_package(selected_hpi, approved, self.root / "wrong-selection")
+        self.assertNotEqual(0, wrong_selection.returncode)
+        self.assertIn("Maven HPI differs from its independently captured digest", wrong_selection.stderr)
+        self.assertIn(approved, wrong_selection.stderr)
+        self.assertIn(sha(selected_hpi), wrong_selection.stderr)
+
+        modified_hpi = self.root / "modified.hpi"
+        fake_hpi(modified_hpi)
+        captured, _ = capture_hpi_digest.capture(modified_hpi, VERSION, SOURCE)
+        with modified_hpi.open("ab") as stream:
+            stream.write(b"post-capture mutation")
+        changed = self.make_package(modified_hpi, captured, self.root / "modified-package")
+        self.assertNotEqual(0, changed.returncode)
+        self.assertIn("Maven HPI differs from its independently captured digest", changed.stderr)
+
+    def test_package_rejects_missing_and_malformed_approved_digest(self) -> None:
+        hpi = self.root / "candidate.hpi"
+        fake_hpi(hpi)
+        for value in ("", "not-a-digest", "A" * 63):
+            with self.subTest(value=value):
+                result = self.make_package(hpi, value, self.root / f"bundle-{len(value)}")
+                self.assertNotEqual(0, result.returncode)
+                self.assertIn("approved Maven HPI SHA-256 is malformed", result.stderr)
+
+    def test_verifier_reports_expected_actual_path_version_and_source(self) -> None:
+        hpi = self.root / "cloudattack.hpi"
+        fake_hpi(hpi)
+        sbom = self.root / "cloudattack-sbom.json"
+        sbom.write_text(json.dumps({"bomFormat": "CycloneDX", "specVersion": "1.6", "components": []}), encoding="utf-8")
+        notes = self.root / "release-notes.md"
+        notes.write_text("draft", encoding="utf-8")
+        actual = sha(hpi)
+        provenance = self.root / "build-provenance.json"
+        provenance.write_text(json.dumps({"plugin": {"hpiSha256": actual}}), encoding="utf-8")
+        (self.root / "SHA256SUMS").write_text(
+            "".join(f"{sha(self.root / name)}  {name}\n" for name in verify.FILES), encoding="ascii"
+        )
+        with self.assertRaises(ValueError) as raised:
+            verify.verify(self.root, VERSION, SOURCE, "F" * 64)
+        message = str(raised.exception)
+        for expected in (str(hpi.resolve()), "F" * 64, actual, SOURCE, VERSION):
+            self.assertIn(expected, message)
+
+    def test_verifier_rejects_missing_or_malformed_approved_digest(self) -> None:
+        hpi = self.root / "candidate.hpi"
+        fake_hpi(hpi)
+        bundle = self.root / "bundle"
+        result = self.make_package(hpi, sha(hpi), bundle)
+        self.assertEqual(0, result.returncode, result.stderr)
+        for expected in ("", "invalid", "A" * 63):
+            with self.subTest(expected=expected), self.assertRaisesRegex(ValueError, "expected HPI SHA-256 is malformed"):
+                verify.verify(bundle, VERSION, SOURCE, expected)
+
+    def test_verifier_rejects_checksum_file_digest_inconsistency(self) -> None:
+        hpi = self.root / "candidate.hpi"
+        fake_hpi(hpi)
+        bundle = self.root / "bundle"
+        result = self.make_package(hpi, sha(hpi), bundle)
+        self.assertEqual(0, result.returncode, result.stderr)
+        checksum_file = bundle / "SHA256SUMS"
+        lines = checksum_file.read_text(encoding="ascii").splitlines()
+        lines = [f"{'0' * 64}  cloudattack.hpi" if line.endswith("  cloudattack.hpi") else line for line in lines]
+        checksum_file.write_text("\n".join(lines) + "\n", encoding="ascii")
+        with self.assertRaisesRegex(ValueError, "candidate file missing or digest mismatch: cloudattack.hpi"):
+            verify.verify(bundle, VERSION, SOURCE, sha(bundle / "cloudattack.hpi"))
+
+    def test_verifier_accepts_lowercase_checksum_entries_and_rejects_inconsistency(self) -> None:
+        hpi = self.root / "candidate.hpi"
+        fake_hpi(hpi)
+        bundle = self.root / "bundle"
+        result = self.make_package(hpi, sha(hpi), bundle)
+        self.assertEqual(0, result.returncode, result.stderr)
+        checksum_file = bundle / "SHA256SUMS"
+        checksum_file.write_text(checksum_file.read_text(encoding="ascii").lower(), encoding="ascii")
+        verify.verify(bundle, VERSION, SOURCE, sha(bundle / "cloudattack.hpi").lower())
+
+        provenance = bundle / "build-provenance.json"
+        provenance_data = json.loads(provenance.read_text(encoding="utf-8"))
+        provenance_data["plugin"]["hpiSha256"] = "0" * 64
+        provenance.write_text(json.dumps(provenance_data), encoding="utf-8")
+        checksum_file.write_text(
+            "".join(f"{sha(bundle / name)}  {name}\n" for name in verify.FILES), encoding="ascii"
+        )
+        with self.assertRaisesRegex(ValueError, "build provenance does not describe"):
+            verify.verify(bundle, VERSION, SOURCE, sha(bundle / "cloudattack.hpi"))
 
     def test_verifier_rejects_missing_or_tampered_checksum_entry(self) -> None:
         with self.assertRaisesRegex(ValueError, "SHA256SUMS is missing"):

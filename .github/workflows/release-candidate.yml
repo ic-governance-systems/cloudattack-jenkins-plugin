@@ -116,12 +116,49 @@ jobs:
           org.cyclonedx:cyclonedx-maven-plugin:2.9.1:makeBom
           -DincludeTestScope=false
 
+      - name: Capture approved Maven HPI digest (Windows)
+        id: approved-hpi-windows
+        if: steps.verify.outcome == 'success' && runner.os == 'Windows'
+        env:
+          CANDIDATE_VERSION: ${{ steps.metadata.outputs.version }}
+          SOURCE_REVISION: ${{ github.sha }}
+        shell: pwsh
+        run: >-
+          python scripts/capture_hpi_digest.py
+          --hpi target/cloudattack.hpi
+          --version "$env:CANDIDATE_VERSION"
+          --source-revision "$env:SOURCE_REVISION"
+
+      - name: Capture approved Maven HPI digest (Linux)
+        id: approved-hpi-linux
+        if: steps.verify.outcome == 'success' && runner.os == 'Linux'
+        env:
+          CANDIDATE_VERSION: ${{ steps.metadata.outputs.version }}
+          SOURCE_REVISION: ${{ github.sha }}
+        run: >-
+          python scripts/capture_hpi_digest.py
+          --hpi target/cloudattack.hpi
+          --version "$CANDIDATE_VERSION"
+          --source-revision "$SOURCE_REVISION"
+
+      - name: Test release bundle with the Maven-built HPI
+        if: steps.verify.outcome == 'success' && (steps.approved-hpi-windows.outcome == 'success' || steps.approved-hpi-linux.outcome == 'success')
+        env:
+          CLOUDATTACK_RELEASE_TEST_HPI: target/cloudattack.hpi
+          CLOUDATTACK_RELEASE_TEST_SBOM: target/bom.json
+          CANDIDATE_VERSION: ${{ steps.metadata.outputs.version }}
+          SOURCE_REVISION: ${{ github.sha }}
+          SOURCE_DATE: ${{ steps.metadata.outputs.output_timestamp }}
+          APPROVED_HPI_SHA256: ${{ steps.approved-hpi-windows.outputs.sha256 || steps.approved-hpi-linux.outputs.sha256 }}
+        run: python scripts/test_maven_hpi_release_flow.py
+
       - name: Prepare and verify candidate package
         if: steps.verify.outcome == 'success' && runner.os == 'Windows'
         env:
           CANDIDATE_VERSION: ${{ steps.metadata.outputs.version }}
           SOURCE_REVISION: ${{ github.sha }}
           SOURCE_DATE: ${{ steps.metadata.outputs.output_timestamp }}
+          APPROVED_HPI_SHA256: ${{ steps.approved-hpi-windows.outputs.sha256 || steps.approved-hpi-linux.outputs.sha256 }}
           RUNNER_OS: ${{ runner.os }}
         run: >-
           python scripts/prepare_release_bundle.py
@@ -131,6 +168,7 @@ jobs:
           --output target/release-package
           --version "$env:CANDIDATE_VERSION"
           --source-revision "$env:SOURCE_REVISION"
+          --approved-hpi-sha256 "$env:APPROVED_HPI_SHA256"
           --output-timestamp "$env:SOURCE_DATE"
         shell: pwsh
 
@@ -140,6 +178,7 @@ jobs:
           CANDIDATE_VERSION: ${{ steps.metadata.outputs.version }}
           SOURCE_REVISION: ${{ github.sha }}
           SOURCE_DATE: ${{ steps.metadata.outputs.output_timestamp }}
+          APPROVED_HPI_SHA256: ${{ steps.approved-hpi-windows.outputs.sha256 || steps.approved-hpi-linux.outputs.sha256 }}
           RUNNER_OS: ${{ runner.os }}
         run: >-
           python scripts/prepare_release_bundle.py
@@ -149,6 +188,7 @@ jobs:
           --output target/release-package
           --version "$CANDIDATE_VERSION"
           --source-revision "$SOURCE_REVISION"
+          --approved-hpi-sha256 "$APPROVED_HPI_SHA256"
           --output-timestamp "$SOURCE_DATE"
 
       - name: Verify release package contents (Windows)
@@ -156,7 +196,7 @@ jobs:
         env:
           CANDIDATE_VERSION: ${{ steps.metadata.outputs.version }}
           SOURCE_REVISION: ${{ github.sha }}
-          HPI_SHA256: ${{ hashFiles('target/release-package/cloudattack.hpi') }}
+          HPI_SHA256: ${{ steps.approved-hpi-windows.outputs.sha256 || steps.approved-hpi-linux.outputs.sha256 }}
         run: >-
           python scripts/verify_release_bundle.py
           --bundle target/release-package
@@ -170,7 +210,7 @@ jobs:
         env:
           CANDIDATE_VERSION: ${{ steps.metadata.outputs.version }}
           SOURCE_REVISION: ${{ github.sha }}
-          HPI_SHA256: ${{ hashFiles('target/release-package/cloudattack.hpi') }}
+          HPI_SHA256: ${{ steps.approved-hpi-windows.outputs.sha256 || steps.approved-hpi-linux.outputs.sha256 }}
         run: >-
           python scripts/verify_release_bundle.py
           --bundle target/release-package
@@ -191,6 +231,15 @@ jobs:
           name: cloudattack-release-${{ inputs.version }}-${{ matrix.os }}
           path: target/release-package/**
           if-no-files-found: warn
+          retention-days: 30
+
+      - name: Upload independent approved HPI digest evidence
+        if: success() && runner.os == 'Linux'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cloudattack-approved-hpi-${{ inputs.version }}-ubuntu-latest
+          path: target/approved-hpi-sha256.txt
+          if-no-files-found: error
           retention-days: 30
 
       - name: Upload Surefire and Failsafe reports
@@ -230,16 +279,27 @@ jobs:
           --name "cloudattack-release-${CANDIDATE_VERSION}-ubuntu-latest"
           --dir "$RUNNER_TEMP/candidate"
 
+      - name: Download the independently captured Ubuntu HPI digest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE_VERSION: ${{ inputs.version }}
+        run: >-
+          gh run download "$GITHUB_RUN_ID"
+          --repo "$GITHUB_REPOSITORY"
+          --name "cloudattack-approved-hpi-${CANDIDATE_VERSION}-ubuntu-latest"
+          --dir "$RUNNER_TEMP/approved-hpi-digest"
+
       - name: Verify the downloaded Ubuntu bundle against the run source
         env:
           CANDIDATE_VERSION: ${{ inputs.version }}
           SOURCE_REVISION: ${{ github.sha }}
-        run: >-
-          python scripts/verify_release_bundle.py
-          --bundle "$RUNNER_TEMP/candidate"
-          --version "$CANDIDATE_VERSION"
-          --source-revision "$SOURCE_REVISION"
-          --hpi-sha256 "$(python -c 'import json,os; print(json.load(open(os.path.join(os.environ["RUNNER_TEMP"],"candidate","build-provenance.json"))) ["plugin"]["hpiSha256"])')"
+        run: |
+          HPI_SHA256="$(cat "$RUNNER_TEMP/approved-hpi-digest/approved-hpi-sha256.txt")"
+          python scripts/verify_release_bundle.py \
+            --bundle "$RUNNER_TEMP/candidate" \
+            --version "$CANDIDATE_VERSION" \
+            --source-revision "$SOURCE_REVISION" \
+            --hpi-sha256 "$HPI_SHA256"
 
       - name: Generate provenance and SBOM attestations
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4

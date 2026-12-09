@@ -94,11 +94,27 @@ def main() -> int:
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--version", required=True)
     parser.add_argument("--source-revision", required=True)
+    parser.add_argument("--approved-hpi-sha256", required=True)
     parser.add_argument("--output-timestamp", required=True)
     parser.add_argument("--java-version", default="21")
     parser.add_argument("--maven-version", default="3.9.9")
     args = parser.parse_args()
 
+    if not re.fullmatch(r"[0-9A-Fa-f]{64}", args.approved_hpi_sha256):
+        raise ValueError("approved Maven HPI SHA-256 is malformed")
+    approved_hpi_sha256 = args.approved_hpi_sha256.upper()
+    if not args.hpi.is_file():
+        raise ValueError(f"Maven-built HPI is missing: {args.hpi}")
+    source_hpi_sha256 = sha256(args.hpi)
+    if source_hpi_sha256 != approved_hpi_sha256:
+        raise ValueError(
+            f"Maven HPI differs from its independently captured digest: path={args.hpi.resolve()} "
+            f"expected={approved_hpi_sha256} actual={source_hpi_sha256} "
+            f"source_revision={args.source_revision} candidate_version={args.version}"
+        )
+    print(f"Maven HPI input path: {args.hpi.resolve()}")
+    print(f"Maven HPI input size: {args.hpi.stat().st_size} bytes")
+    print(f"Maven HPI input SHA-256: {source_hpi_sha256}")
     headers = inspect_hpi(args.hpi, args.version, args.source_revision)
     sbom_data = json.loads(args.sbom.read_text(encoding="utf-8"))
     if sbom_data.get("bomFormat") != "CycloneDX" or sbom_data.get("specVersion") != "1.6":
@@ -113,6 +129,13 @@ def main() -> int:
     shutil.copyfile(args.hpi, hpi)
     shutil.copyfile(args.sbom, sbom)
     shutil.copyfile(args.release_notes, notes)
+    packaged_hpi_sha256 = sha256(hpi)
+    if packaged_hpi_sha256 != approved_hpi_sha256:
+        raise ValueError(
+            f"Packaged HPI differs from its independently captured digest: path={hpi.resolve()} "
+            f"expected={approved_hpi_sha256} actual={packaged_hpi_sha256} "
+            f"source_revision={args.source_revision} candidate_version={args.version}"
+        )
 
     provenance = {
         "schema": "cloudattack-release-provenance/v1",
@@ -157,7 +180,9 @@ def main() -> int:
         "".join(f"{sha256(path)}  {path.name}\n" for path in checksum_files), encoding="ascii"
     )
     print(f"Candidate bundle created: {args.output}")
-    print(f"HPI SHA-256: {sha256(hpi)}")
+    print(f"Packaged HPI path: {hpi.resolve()}")
+    print(f"Packaged HPI size: {hpi.stat().st_size} bytes")
+    print(f"Approved and packaged HPI SHA-256: {packaged_hpi_sha256}")
     print(f"SBOM components: {len(sbom_data.get('components', []))}")
     return 0
 

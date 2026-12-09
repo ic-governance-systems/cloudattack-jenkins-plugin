@@ -39,20 +39,31 @@ def verify(directory: Path, version: str, source_revision: str, expected_hpi_sha
         raise ValueError("SHA256SUMS is missing")
     checksums: dict[str, str] = {}
     for line in checksum_file.read_text(encoding="ascii").splitlines():
-        match = re.fullmatch(r"([0-9A-F]{64})  ([A-Za-z0-9._-]+)", line)
+        match = re.fullmatch(r"([0-9A-Fa-f]{64})  ([A-Za-z0-9._-]+)", line)
         if not match:
             raise ValueError("SHA256SUMS contains a malformed line")
-        checksums[match.group(2)] = match.group(1)
+        checksums[match.group(2)] = match.group(1).upper()
     if set(checksums) != FILES:
         raise ValueError("SHA256SUMS does not list the exact candidate contents")
+
+    hpi = directory / "cloudattack.hpi"
+    if not hpi.is_file():
+        raise ValueError(
+            f"HPI artifact is missing: path={hpi.resolve()} expected={expected_hpi_sha256} "
+            f"actual=<missing> source_revision={source_revision} candidate_version={version}"
+        )
+    actual_hpi_sha256 = digest(hpi)
+    if actual_hpi_sha256 != expected_hpi_sha256:
+        raise ValueError(
+            f"HPI digest mismatch: path={hpi.resolve()} expected={expected_hpi_sha256} "
+            f"actual={actual_hpi_sha256} source_revision={source_revision} candidate_version={version}"
+        )
+
     for name, expected in checksums.items():
         path = directory / name
         if not path.is_file() or digest(path) != expected:
             raise ValueError(f"candidate file missing or digest mismatch: {name}")
 
-    hpi = directory / "cloudattack.hpi"
-    if digest(hpi) != expected_hpi_sha256:
-        raise ValueError("HPI digest does not match the approved candidate digest")
     with zipfile.ZipFile(hpi) as archive:
         names = archive.namelist()
         if any(name.startswith(("/", "\\")) or "\\" in name or ".." in Path(name).parts for name in names):
@@ -94,7 +105,8 @@ def verify(directory: Path, version: str, source_revision: str, expected_hpi_sha
         provenance.get("schema") != "cloudattack-release-provenance/v1"
         or plugin.get("version") != version
         or plugin.get("sourceRevision") != source_revision
-        or plugin.get("hpiSha256") != expected_hpi_sha256
+        or not isinstance(plugin.get("hpiSha256"), str)
+        or plugin.get("hpiSha256").upper() != expected_hpi_sha256
         or plugin.get("hpiSizeBytes") != hpi.stat().st_size
     ):
         raise ValueError("build provenance does not describe this HPI and source revision")
