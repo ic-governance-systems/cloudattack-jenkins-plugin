@@ -88,10 +88,15 @@ def main() -> int:
     if tag_object.get("type") != "tag":
         raise ValueError(f"{tag} must be an owner-created annotated signed tag")
     annotation = gh_json([f"repos/{REPOSITORY}/git/tags/{tag_object.get('sha')}"])
+    annotated_object = annotation.get("object")
+    verification = annotation.get("verification", {})
     if (
         annotation.get("tag") != tag
-        or annotation.get("target", {}).get("sha") != source
-        or annotation.get("verification", {}).get("verified") is not True
+        or not isinstance(annotated_object, dict)
+        or annotated_object.get("type") != "commit"
+        or annotated_object.get("sha") != source
+        or verification.get("verified") is not True
+        or verification.get("reason") != "valid"
     ):
         raise ValueError("release tag must be verified, signed, and target the candidate source commit")
     gh_absent([f"repos/{REPOSITORY}/releases/tags/{tag}"], f"GitHub release {tag}")

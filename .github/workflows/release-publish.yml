@@ -88,22 +88,17 @@ jobs:
           --source-revision "$SOURCE_REVISION"
           --hpi-sha256 "$HPI_SHA256"
 
-      - name: Verify HPI build attestation
+      - name: Verify HPI provenance and CycloneDX SBOM attestations for the exact candidate run
         env:
           GH_TOKEN: ${{ github.token }}
+          SOURCE_REVISION: ${{ inputs.source_revision }}
+          CANDIDATE_RUN_ID: ${{ inputs.candidate_run_id }}
         run: >-
-          gh attestation verify "$RUNNER_TEMP/candidate/cloudattack.hpi"
-          --repo "$GITHUB_REPOSITORY"
-          --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release-candidate.yml"
-
-      - name: Verify CycloneDX SBOM attestation
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: >-
-          gh attestation verify "$RUNNER_TEMP/candidate/cloudattack-sbom.json"
-          --repo "$GITHUB_REPOSITORY"
-          --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release-candidate.yml"
-          --predicate-type https://cyclonedx.org/bom
+          python scripts/verify_candidate_attestations.py
+          --hpi "$RUNNER_TEMP/candidate/cloudattack.hpi"
+          --sbom "$RUNNER_TEMP/candidate/cloudattack-sbom.json"
+          --source-revision "$SOURCE_REVISION"
+          --candidate-run-id "$CANDIDATE_RUN_ID"
 
   publish:
     name: Publish the already-qualified canonical artifact
@@ -143,21 +138,29 @@ jobs:
           --name "cloudattack-release-${RELEASE_VERSION}-ubuntu-latest"
           --dir "$RUNNER_TEMP/candidate"
 
-      - name: Reverify approved bytes and provenance
+      - name: Reverify approved candidate bundle bytes
         env:
           RELEASE_VERSION: ${{ inputs.version }}
           SOURCE_REVISION: ${{ inputs.source_revision }}
           HPI_SHA256: ${{ inputs.hpi_sha256 }}
-          GH_TOKEN: ${{ github.token }}
         run: >-
           python scripts/verify_release_bundle.py
           --bundle "$RUNNER_TEMP/candidate"
           --version "$RELEASE_VERSION"
           --source-revision "$SOURCE_REVISION"
           --hpi-sha256 "$HPI_SHA256"
-          && gh attestation verify "$RUNNER_TEMP/candidate/cloudattack.hpi"
-          --repo "$GITHUB_REPOSITORY"
-          --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release-candidate.yml"
+
+      - name: Reverify HPI provenance and CycloneDX SBOM attestations after owner approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_REVISION: ${{ inputs.source_revision }}
+          CANDIDATE_RUN_ID: ${{ inputs.candidate_run_id }}
+        run: >-
+          python scripts/verify_candidate_attestations.py
+          --hpi "$RUNNER_TEMP/candidate/cloudattack.hpi"
+          --sbom "$RUNNER_TEMP/candidate/cloudattack-sbom.json"
+          --source-revision "$SOURCE_REVISION"
+          --candidate-run-id "$CANDIDATE_RUN_ID"
 
       - name: Create GitHub release from the signed owner tag
         env:

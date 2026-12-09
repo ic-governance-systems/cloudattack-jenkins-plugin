@@ -301,7 +301,12 @@ jobs:
             --source-revision "$SOURCE_REVISION" \
             --hpi-sha256 "$HPI_SHA256"
 
-      - name: Generate provenance and SBOM attestations
+      - name: Generate HPI build provenance attestation
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-path: ${{ runner.temp }}/candidate/cloudattack.hpi
+
+      - name: Generate CycloneDX SBOM attestation for the HPI
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
         with:
           subject-path: ${{ runner.temp }}/candidate/cloudattack.hpi

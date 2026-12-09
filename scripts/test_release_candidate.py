@@ -61,8 +61,8 @@ class ReleaseCandidatePreflightTests(unittest.TestCase):
         self.tag_ref = {"object": {"type": "tag", "sha": TAG_OBJECT}}
         self.tag = {
             "tag": f"v{VERSION}",
-            "target": {"sha": SOURCE},
-            "verification": {"verified": True},
+            "object": {"type": "commit", "sha": SOURCE},
+            "verification": {"verified": True, "reason": "valid"},
         }
 
     def tearDown(self) -> None:
@@ -138,12 +138,35 @@ class ReleaseCandidatePreflightTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "already exists"):
             self.invoke(existing_release)
 
-    def test_rejects_unsigned_or_misbound_tag(self) -> None:
+    def test_rejects_unsigned_tag(self) -> None:
         self.tag["verification"]["verified"] = False
         with self.assertRaisesRegex(ValueError, "signed, and target"):
             self.invoke()
-        self.tag["verification"]["verified"] = True
-        self.tag["target"]["sha"] = "e" * 40
+
+    def test_rejects_mismatched_tag_commit_sha(self) -> None:
+        self.tag["object"]["sha"] = "e" * 40
+        with self.assertRaisesRegex(ValueError, "signed, and target"):
+            self.invoke()
+
+    def test_rejects_non_commit_or_missing_tag_object(self) -> None:
+        for tag_object in (
+            {"type": "tree", "sha": SOURCE},
+            {"type": "blob", "sha": SOURCE},
+            {"type": "commit"},
+            None,
+        ):
+            with self.subTest(tag_object=tag_object):
+                self.tag["object"] = tag_object
+                with self.assertRaisesRegex(ValueError, "signed, and target"):
+                    self.invoke()
+        self.tag["object"] = {"type": "commit", "sha": SOURCE}
+
+    def test_rejects_wrong_tag_name_and_unverified_signature_reason(self) -> None:
+        self.tag["tag"] = "v0.1.0"
+        with self.assertRaisesRegex(ValueError, "signed, and target"):
+            self.invoke()
+        self.tag["tag"] = f"v{VERSION}"
+        self.tag["verification"]["reason"] = "unsigned"
         with self.assertRaisesRegex(ValueError, "signed, and target"):
             self.invoke()
 
