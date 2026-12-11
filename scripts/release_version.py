@@ -20,6 +20,28 @@ def validate(version: str) -> tuple[str, str]:
     return match.group("revision"), match.group("changelist") or ""
 
 
+def checkout_revision(source_revision: str, run=subprocess.run) -> str:
+    if not COMMIT.fullmatch(source_revision):
+        raise ValueError("workflow source revision must be a full lowercase Git SHA")
+    try:
+        result = run(
+            ["git", "rev-parse", "--verify", "HEAD^{commit}"],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+    except FileNotFoundError as error:
+        raise ValueError("Git executable is unavailable; cannot verify the candidate checkout") from error
+    except subprocess.CalledProcessError as error:
+        raise ValueError(f"Git could not verify the candidate checkout: {error.stderr or error}") from error
+    checked_out_revision = result.stdout.strip()
+    if not COMMIT.fullmatch(checked_out_revision) or checked_out_revision != source_revision:
+        raise ValueError(
+            f"checked-out commit {checked_out_revision!r} does not match workflow source {source_revision}"
+        )
+    return checked_out_revision
+
+
 def commit_timestamp(source_revision: str, run=subprocess.run) -> tuple[int, str]:
     if not COMMIT.fullmatch(source_revision):
         raise ValueError("source revision must be a full lowercase Git SHA")
@@ -47,6 +69,7 @@ def main() -> int:
     source_revision = os.environ.get("GITHUB_SHA", "")
     if not COMMIT.fullmatch(source_revision):
         raise ValueError("workflow source revision must be a full lowercase Git SHA")
+    checkout_revision(source_revision)
     epoch, timestamp = commit_timestamp(source_revision)
     output = os.environ.get("GITHUB_OUTPUT")
     if not output:

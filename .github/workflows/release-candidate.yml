@@ -37,6 +37,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
+          fetch-depth: 1
           persist-credentials: false
 
       - name: Validate candidate version, branch, and source identity
@@ -230,7 +231,7 @@ jobs:
         with:
           name: cloudattack-release-${{ inputs.version }}-${{ matrix.os }}
           path: target/release-package/**
-          if-no-files-found: warn
+          if-no-files-found: error
           retention-days: 30
 
       - name: Upload independent approved HPI digest evidence

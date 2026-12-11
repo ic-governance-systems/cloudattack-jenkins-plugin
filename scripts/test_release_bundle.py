@@ -14,6 +14,7 @@ import unittest
 import zipfile
 from functools import partial
 from pathlib import Path
+from unittest.mock import patch
 
 import prepare_release_bundle as prepare
 import capture_hpi_digest
@@ -92,6 +93,80 @@ class ReleaseVersionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "full lowercase Git SHA"):
             release_version.commit_timestamp("f" * 39, run)
 
+    def test_checkout_revision_requires_exact_candidate_head(self) -> None:
+        matching = subprocess.CompletedProcess([], 0, SOURCE + "\r\n", "")
+        calls = []
+
+        def run(arguments, **kwargs):
+            calls.append(arguments)
+            return matching
+
+        self.assertEqual(SOURCE, release_version.checkout_revision(SOURCE, run))
+        self.assertEqual([["git", "rev-parse", "--verify", "HEAD^{commit}" ]], calls)
+
+        mismatch = subprocess.CompletedProcess([], 0, "b" * 40 + "\n", "")
+        with self.assertRaisesRegex(ValueError, "does not match workflow source"):
+            release_version.checkout_revision(SOURCE, lambda *args, **kwargs: mismatch)
+
+    def test_checkout_revision_reports_missing_commit_and_git_failure(self) -> None:
+        def fail(*args, **kwargs):
+            raise subprocess.CalledProcessError(128, args[0], stderr="unknown revision")
+
+        with self.assertRaisesRegex(ValueError, "could not verify the candidate checkout"):
+            release_version.checkout_revision(SOURCE, fail)
+        with self.assertRaisesRegex(ValueError, "Git executable is unavailable"):
+            release_version.checkout_revision(SOURCE, lambda *args, **kwargs: (_ for _ in ()).throw(FileNotFoundError()))
+
+    def test_main_accepts_github_actions_metadata_and_writes_canonical_utc(self) -> None:
+        source = subprocess.run(
+            ["git", "rev-parse", "HEAD"], check=True, capture_output=True, text=True
+        ).stdout.strip()
+        epoch = int(
+            subprocess.run(
+                ["git", "show", "-s", "--format=%ct", source], check=True, capture_output=True, text=True
+            ).stdout.strip()
+        )
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary) / "github-output"
+            with patch.dict(
+                os.environ,
+                {
+                    "GITHUB_REF": "refs/heads/main",
+                    "GITHUB_SHA": source,
+                    "GITHUB_OUTPUT": str(output),
+                    "RELEASE_VERSION": VERSION,
+                },
+                clear=False,
+            ):
+                self.assertEqual(0, release_version.main())
+
+            values = dict(line.split("=", 1) for line in output.read_text(encoding="utf-8").splitlines())
+            self.assertEqual(VERSION, values["version"])
+            self.assertEqual("0.1.0", values["revision"])
+            self.assertEqual("-rc.1", values["changelist"])
+            self.assertEqual(str(epoch), values["source_date_epoch"])
+            self.assertEqual(
+                release_version.commit_timestamp(source)[1],
+                values["output_timestamp"],
+            )
+            self.assertRegex(values["output_timestamp"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+
+    def test_main_rejects_non_main_github_ref_before_git_access(self) -> None:
+        with patch.dict(
+            os.environ,
+            {
+                "GITHUB_REF": "refs/heads/release-test",
+                "GITHUB_SHA": SOURCE,
+                "GITHUB_OUTPUT": "unused",
+                "RELEASE_VERSION": VERSION,
+            },
+            clear=False,
+        ), patch.object(release_version, "checkout_revision") as checkout, self.assertRaisesRegex(
+            ValueError, "dispatched from main"
+        ):
+            release_version.main()
+        checkout.assert_not_called()
+
     def test_real_full_and_shallow_git_metadata(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -105,12 +180,14 @@ class ReleaseVersionTests(unittest.TestCase):
             subprocess.run(["git", "-C", str(full), "add", "input.txt"], check=True, env=clean_git_env)
             subprocess.run(["git", "-C", str(full), "commit", "-m", "fixture"], check=True, capture_output=True, env=clean_git_env)
             sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=full, check=True, capture_output=True, text=True, env=clean_git_env).stdout.strip()
+            self.assertEqual(sha, release_version.checkout_revision(sha, run=partial(subprocess.run, cwd=full, env=clean_git_env)))
             expected = int(subprocess.run(["git", "show", "-s", "--format=%ct", sha], cwd=full, check=True, capture_output=True, text=True, env=clean_git_env).stdout.strip())
             self.assertEqual(expected, release_version.commit_timestamp(sha, run=partial(subprocess.run, cwd=full, env=clean_git_env))[0])
             shallow = root / "shallow"
             subprocess.run(["git", "clone", "--depth", "1", full.as_uri(), str(shallow)], check=True, capture_output=True, env=clean_git_env)
             shallow_flag = subprocess.run(["git", "rev-parse", "--is-shallow-repository"], cwd=shallow, check=True, capture_output=True, text=True, env=clean_git_env).stdout.strip()
             self.assertEqual("true", shallow_flag)
+            self.assertEqual(sha, release_version.checkout_revision(sha, run=partial(subprocess.run, cwd=shallow, env=clean_git_env)))
             shallow_expected = int(subprocess.run(["git", "show", "-s", "--format=%ct", sha], cwd=shallow, check=True, capture_output=True, text=True, env=clean_git_env).stdout.strip())
             self.assertEqual(shallow_expected, release_version.commit_timestamp(sha, run=partial(subprocess.run, cwd=shallow, env=clean_git_env))[0])
 
