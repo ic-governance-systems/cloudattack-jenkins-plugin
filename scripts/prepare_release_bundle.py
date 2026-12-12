@@ -17,7 +17,7 @@ from pathlib import Path
 REPOSITORY = "https://github.com/ic-governance-systems/cloudattack-jenkins-plugin"
 ENGINE_VERSION = "1.1.0"
 ENGINE_REVISION = "5862f5a61ca865170a2fca8566a32d114ba90e97"
-EXPECTED_DEPENDENCIES = "structs:362.va_b_695ef4fdf9"
+EXPECTED_RUNTIME_PLUGIN_DEPENDENCIES: list[str] = []
 VERSION_PATTERN = re.compile(r"^0\.1\.0(?:-rc\.[1-9][0-9]*)?$")
 SOURCE_PATTERN = re.compile(r"^(?:[0-9a-f]{40}|local-tree-sha256:[0-9a-f]{64})$")
 FORBIDDEN_ENTRY = re.compile(
@@ -78,7 +78,12 @@ def inspect_hpi(hpi: Path, version: str, source_revision: str) -> dict[str, str]
             raise ValueError("HPI Jenkins baseline is not 2.580.3")
         if headers.get("Java-Version") != "21" or headers.get("Build-Jdk-Spec") != "21":
             raise ValueError("HPI was not built with the qualified Java 21 baseline")
-        if headers.get("Plugin-Dependencies") != EXPECTED_DEPENDENCIES:
+        runtime_dependencies = [
+            dependency.strip()
+            for dependency in headers.get("Plugin-Dependencies", "").split(",")
+            if dependency.strip()
+        ]
+        if runtime_dependencies != EXPECTED_RUNTIME_PLUGIN_DEPENDENCIES:
             raise ValueError("Unexpected HPI plugin dependencies")
         values = "\n".join(f"{key}: {value}" for key, value in headers.items())
         if "SNAPSHOT" in values.upper() or "PRIVATE-" in values.upper():
@@ -116,6 +121,11 @@ def main() -> int:
     print(f"Maven HPI input size: {args.hpi.stat().st_size} bytes")
     print(f"Maven HPI input SHA-256: {source_hpi_sha256}")
     headers = inspect_hpi(args.hpi, args.version, args.source_revision)
+    runtime_dependencies = [
+        dependency.strip()
+        for dependency in headers.get("Plugin-Dependencies", "").split(",")
+        if dependency.strip()
+    ]
     sbom_data = json.loads(args.sbom.read_text(encoding="utf-8"))
     if sbom_data.get("bomFormat") != "CycloneDX" or sbom_data.get("specVersion") != "1.6":
         raise ValueError("Expected a CycloneDX 1.6 JSON SBOM")
@@ -147,7 +157,7 @@ def main() -> int:
             "sourceRevision": args.source_revision,
             "jenkinsMinimum": headers["Jenkins-Version"],
             "javaMinimum": "21",
-            "runtimePluginDependencies": headers["Plugin-Dependencies"].split(","),
+            "runtimePluginDependencies": runtime_dependencies,
             "hpiSizeBytes": hpi.stat().st_size,
             "hpiSha256": sha256(hpi),
         },

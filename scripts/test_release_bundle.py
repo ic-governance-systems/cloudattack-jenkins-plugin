@@ -34,7 +34,7 @@ MANIFEST = (
     "Jenkins-Version: 2.580.3\r\n"
     "Java-Version: 21\r\n"
     "Build-Jdk-Spec: 21\r\n"
-    "Plugin-Dependencies: structs:362.va_b_695ef4fdf9\r\n\r\n"
+    "\r\n"
 )
 
 
@@ -236,6 +236,13 @@ class ReleaseBundleTests(unittest.TestCase):
         fake_hpi(hpi)
         headers = prepare.inspect_hpi(hpi, VERSION, SOURCE)
         self.assertEqual("cloudattack", headers["Short-Name"])
+        self.assertNotIn("Plugin-Dependencies", headers)
+
+    def test_rejects_removed_structs_runtime_dependency(self) -> None:
+        hpi = self.root / "candidate.hpi"
+        fake_hpi(hpi, MANIFEST.replace("Build-Jdk-Spec: 21\r\n", "Build-Jdk-Spec: 21\r\nPlugin-Dependencies: structs:362.va_b_695ef4fdf9\r\n"))
+        with self.assertRaisesRegex(ValueError, "Unexpected HPI plugin dependencies"):
+            prepare.inspect_hpi(hpi, VERSION, SOURCE)
 
     def test_accepts_explicit_local_source_identity_for_local_inspection(self) -> None:
         hpi = self.root / "candidate.hpi"
@@ -282,7 +289,7 @@ class ReleaseBundleTests(unittest.TestCase):
                         "sourceRevision": SOURCE,
                         "hpiSha256": hpi_hash,
                         "hpiSizeBytes": hpi.stat().st_size,
-                        "runtimePluginDependencies": ["structs:362.va_b_695ef4fdf9"],
+                        "runtimePluginDependencies": [],
                     },
                 }
             )

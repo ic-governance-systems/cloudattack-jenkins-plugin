@@ -40,7 +40,7 @@ The plugin-generated JSON is `cloudattack-jenkins-report/v1`. SARIF maps safe fi
 
 `EngineCommand` describes fixed v1.1.0 arguments and typed policy settings, `EngineInstallation` carries administrator-selected engine identity, and `EngineExecutor` is the seam used by `LauncherEngineExecutor`. `CloudAttackToolInstallation` and `CloudAttackPolicyInstallation` are Jenkins `ToolInstallation` extensions with node-specific path translation. `AgentFiles` contains the `ControllerToAgentFileCallable` checks.
 
-Production dependencies remain limited to Jenkins APIs and `structs` for the Pipeline symbol. Jenkins Test Harness and JUnit are test-scoped. No CloudAttack module, source, executable, network client, cloud SDK or telemetry dependency is present.
+Production code uses Jenkins core APIs, including Jenkins core's `@Symbol` annotation; it has no separately declared Jenkins plugin runtime dependency. Jenkins Test Harness and JUnit are supplied through the Jenkins plugin parent for tests. No CloudAttack module, source, executable, network client, cloud SDK or telemetry dependency is present.
 
 ## CAJ6 security boundaries
 
@@ -50,7 +50,7 @@ The build step's `Launcher` inherits its agent/build environment. The plugin nei
 
 Policy file and executable SHA-256 checks precede their later use by the CLI. A writer with access to those locations can race replacement. Plugin policy enforcement also remains optional at job level: Jenkins `Configure` permission can change policy selection or remove the scanner step. See [`threat-model.md`](threat-model.md), [`security-hardening.md`](security-hardening.md), and [`secure-deployment.md`](secure-deployment.md).
 
-The minimum Test Harness Jenkins baseline is 2.580.3 LTS, paired with BOM `7436.v02974117228b_`, to avoid qualifying against core versions affected by the October 2026 advisory. Deployments must still install current Jenkins security updates.
+At the earlier CAJ6 review, the Harness used BOM `7436.v02974117228b_`. CAJ8 updates the current qualification BOM to `7499.v83b_a_de8d2a_25` with Jenkins 2.580.3; current builds should use that POM-managed version. Deployments must still install current Jenkins security updates.
 
 ## Qualification boundary
 

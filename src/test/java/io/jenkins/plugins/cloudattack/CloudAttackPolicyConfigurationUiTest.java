@@ -157,13 +157,21 @@ class CloudAttackPolicyConfigurationUiTest {
 
     @Test
     void policyToolOptionsRequireAdministratorPermission(JenkinsRule j) {
-        j.jenkins.setAuthorizationStrategy(new FullControlOnceLoggedInAuthorizationStrategy());
         CloudAttackPolicyInstallation.DescriptorImpl descriptor =
                 j.jenkins.getDescriptorByType(CloudAttackPolicyInstallation.DescriptorImpl.class);
+        assertFalse(descriptor.doFillModeItems().isEmpty(), "an administrator receives policy mode choices");
+        assertFalse(
+                descriptor.doFillMinimumSeverityItems().isEmpty(), "an administrator receives policy severity choices");
+        assertFalse(
+                descriptor.doFillIncompleteAnalysisItems().isEmpty(),
+                "an administrator receives incomplete-analysis choices");
+        j.jenkins.setAuthorizationStrategy(new FullControlOnceLoggedInAuthorizationStrategy());
 
         try (ACLContext ignored = ACL.as2(new AnonymousAuthenticationToken(
                 "policy-test", "anonymous", AuthorityUtils.createAuthorityList("ROLE_ANONYMOUS")))) {
-            assertThrows(AccessDeniedException.class, descriptor::doFillModeItems);
+            assertTrue(descriptor.doFillModeItems().isEmpty(), "unauthorized callers receive no policy values");
+            assertTrue(descriptor.doFillMinimumSeverityItems().isEmpty());
+            assertTrue(descriptor.doFillIncompleteAnalysisItems().isEmpty());
             assertThrows(AccessDeniedException.class, () -> descriptor.doCheckHome(new java.io.File("/opt/policies")));
         }
     }

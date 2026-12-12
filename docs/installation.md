@@ -11,7 +11,7 @@ Official Jenkins Update Center availability and Jenkins hosting approval are pen
 ## Prerequisites
 
 - Jenkins 2.580.3 or newer, running on a Java version supported by that Jenkins installation; this plugin was qualified with Java 21.
-- The Jenkins `structs` plugin at the version required by the HPI manifest (`362.va_b_695ef4fdf9` for the qualified build). In an online Jenkins, install the dependency from the configured trusted Update Center first. For offline installations, transfer and verify the dependency HPI separately.
+- Any Jenkins core/plugin prerequisites shown by the HPI and supported Update Center for the exact plugin build. The current POM does not declare a separate runtime plugin dependency; `@Symbol` comes from Jenkins core.
 - A dedicated trusted build agent and a compatible CloudAttack Community v1.1.0 executable. The plugin's test engine source revision is `5862f5a61ca865170a2fca8566a32d114ba90e97`; this is an integration qualification pin, not a fabricated engine download URL.
 - Synthetic or authorized IAM role inventory JSON or Terraform plan JSON. The engine does not apply Terraform or call AWS during these scans.
 
@@ -19,7 +19,7 @@ Official Jenkins Update Center availability and Jenkins hosting approval are pen
 
 1. Obtain `cloudattack.hpi`, `SHA256SUMS`, `cloudattack-sbom.json`, `build-provenance.json`, and release notes from one approved candidate artifact.
 2. Verify the HPI digest using [artifact verification](artifact-verification.md). Verify the GitHub artifact attestation when present; a SHA-256 checksum on its own is not a publisher signature.
-3. In Jenkins, open **Manage Jenkins > Plugins > Advanced settings**, upload `cloudattack.hpi`, and install/restart as directed. For a filesystem installation, place the HPI under `JENKINS_HOME/plugins` using the normal Jenkins plugin installation convention and restart Jenkins. Install the declared `structs` dependency first if it is not available from the configured Update Center.
+3. In Jenkins, open **Manage Jenkins > Plugins > Advanced settings**, upload `cloudattack.hpi`, and install/restart as directed. For a filesystem installation, place the HPI under `JENKINS_HOME/plugins` using the normal Jenkins plugin installation convention and restart Jenkins. Install any dependency explicitly shown by that HPI first if it is not available from the configured Update Center.
 4. After restart, check **Manage Jenkins > Plugins > Installed** for **CloudAttack Security** and confirm the version. Review controller logs for plugin load or dependency errors.
 
 Never overwrite or reuse a published version. The release workflow rejects an existing GitHub release. Before publication, an owner must enable GitHub release immutability and verify it in repository settings; this was not configured by the CAJ7 work. A future Jenkins-hosted release must also use a new version.

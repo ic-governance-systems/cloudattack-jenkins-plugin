@@ -363,8 +363,10 @@ public final class CloudAttackBuilder extends Builder implements SimpleBuildStep
         }
 
         public ListBoxModel doFillInstallationNameItems() {
-            Jenkins.get().checkPermission(Jenkins.READ);
             ListBoxModel items = new ListBoxModel();
+            if (!Jenkins.get().hasPermission(Jenkins.READ)) {
+                return items;
+            }
             items.add("Select an administrator-managed installation", "");
             CloudAttackToolInstallation.DescriptorImpl descriptor =
                     Jenkins.get().getDescriptorByType(CloudAttackToolInstallation.DescriptorImpl.class);
@@ -377,16 +379,20 @@ public final class CloudAttackBuilder extends Builder implements SimpleBuildStep
         }
 
         public ListBoxModel doFillInputTypeItems() {
-            Jenkins.get().checkPermission(Jenkins.READ);
             ListBoxModel items = new ListBoxModel();
+            if (!Jenkins.get().hasPermission(Jenkins.READ)) {
+                return items;
+            }
             items.add("AWS IAM role inventory JSON", EngineCommand.InputType.IAM_JSON.name());
             items.add("Terraform plan JSON", EngineCommand.InputType.TERRAFORM_PLAN_JSON.name());
             return items;
         }
 
         public ListBoxModel doFillPolicyInstallationNameItems() {
-            Jenkins.get().checkPermission(Jenkins.READ);
             ListBoxModel items = new ListBoxModel();
+            if (!Jenkins.get().hasPermission(Jenkins.READ)) {
+                return items;
+            }
             items.add("Built-in defaults (report-only, high, incomplete block)", "");
             CloudAttackPolicyInstallation.DescriptorImpl descriptor =
                     Jenkins.get().getDescriptorByType(CloudAttackPolicyInstallation.DescriptorImpl.class);

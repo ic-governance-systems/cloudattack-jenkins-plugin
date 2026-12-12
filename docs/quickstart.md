@@ -4,7 +4,7 @@ This runbook uses a disposable Jenkins controller, a trusted agent, and syntheti
 
 ## 1. Install and provision
 
-Follow [installation](installation.md) for the Jenkins 2.580.3/Java 21 baseline, `structs` dependency, and HPI integrity checks. Provision the Community v1.1.0 executable on a dedicated agent and verify its version and SHA-256. Under **Manage Jenkins > Tools**, add a **CloudAttack Community CLI** installation using that absolute agent path, `1.1.0`, the verified digest, and an execution timeout.
+Follow [installation](installation.md) for the Jenkins 2.580.3/Java 21 baseline and HPI integrity checks. Install any dependencies listed in the exact HPI manifest; the current Jenkins core supplies the `@Symbol` API used by CloudAttack without an additional plugin runtime dependency. Provision the Community v1.1.0 executable on a dedicated agent and verify its version and SHA-256. Under **Manage Jenkins > Tools**, add a **CloudAttack Community CLI** installation using that absolute agent path, `1.1.0`, the verified digest, and an execution timeout.
 
 Optionally add a named **CloudAttack Security Policy**. Start with `report-only`, minimum severity `HIGH`, incomplete-analysis `block`. Strict policy demonstrations should use a trusted `all` policy and synthetic insecure input. Keep baselines and exceptions outside the workspace.
 

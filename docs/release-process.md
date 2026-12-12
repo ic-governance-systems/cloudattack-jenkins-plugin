@@ -2,14 +2,13 @@
 
 ## Release version strategy
 
-Use Maven's CI-friendly `revision` and `changelist` fields with the Jenkins HPI plugin's normal project version metadata:
+Use Jenkins' incrementals-based CD versioning for future official Jenkins releases:
 
-- Development default: `revision=0.1.0`, `changelist=-SNAPSHOT` → `0.1.0-SNAPSHOT`.
-- First candidate: `revision=0.1.0`, `changelist=-rc.1` → `0.1.0-rc.1`.
-- Later candidates: `0.1.0-rc.2`, `0.1.0-rc.3`, etc.; never replace an existing candidate.
-- Initial stable release: `revision=0.1.0`, empty changelist → `0.1.0`.
+- Development default in the POM: `999999-SNAPSHOT`.
+- Jenkins CD release builds use the generated `<number>.v<commit>` version.
+- `.mvn/extensions.xml` and `.mvn/maven.config` enable the Jenkins Git changelist extension and Incrementals profiles.
 
-Maven supports the conventional `revision`/`changelist` properties for single-project CI builds. Jenkins' own automated plugin release process generally uses incrementals and requires CI on `ci.jenkins.io` plus Jenkins hosting approval. This repository is not enrolled in that process; a manually controlled semantic version is the better fit for the proposed initial `0.1.0` release. See [Maven CI-friendly versions](https://maven.apache.org/guides/mini/guide-maven-ci-friendly.html) and [Jenkins release automation](https://www.jenkins.io/doc/developer/publishing/releasing-cd/).
+The manual GitHub candidate workflow retains the historical initial `0.1.0-rc.N` and `0.1.0` inputs. For those builds it sets Maven's `changelist` property to the entire validated candidate version (`-Dchangelist=0.1.0-rc.1`), while preserving the exact candidate commit SHA and canonical commit timestamp. This path is limited to initial candidate qualification; it does not change or reinterpret existing signed tags or prior evidence. Jenkins-generated versions are used for future official Jenkins CD and must not be replaced with semantic version releases after CD is enabled. See [Jenkins release automation](https://www.jenkins.io/doc/developer/publishing/releasing-cd/).
 
 The `rc` package is a GitHub-only candidate. Jenkins documents that plugin versions containing `rc` may appear in the regular Update Center if submitted there; this project will not upload candidates to Jenkins hosting. Official Jenkins hosting and Update Center publication remain CAJ8/CAJ9 decisions. See [experimental plugin releases](https://www.jenkins.io/doc/developer/publishing/releasing-experimental-updates/).
 
@@ -19,7 +18,7 @@ Never reuse a version. If a candidate fails, issue a new RC number. If the stabl
 
 ## Candidate qualification
 
-`.github/workflows/release-candidate.yml` is manual-only and requires dispatch from `main`. It checks out the exact dispatched SHA, validates the version input, builds the pinned Community v1.1.0 test engine outside Maven `target`, and runs full `mvn -B clean verify` on Ubuntu and Windows with Java 21 and the pinned Jenkins baseline. It also runs Python release-tool tests, the Surefire guard, SpotBugs, Spotless, package inspection, and the CycloneDX inventory generation.
+`.github/workflows/release-candidate.yml` is manual-only and requires dispatch from `main`. It checks out the exact dispatched SHA, validates the historical candidate version, passes that full version to Maven's `changelist` override, builds the pinned Community v1.1.0 test engine outside Maven `target`, and runs full `mvn -B clean verify` on Ubuntu and Windows with Java 21 and the pinned Jenkins baseline. It preserves the source commit timestamp, HPI digest approval, SBOM, provenance and attestation checks. It also runs Python release-tool tests, the Surefire guard, SpotBugs, Spotless, package inspection, and the CycloneDX inventory generation.
 
 Each OS uploads its candidate HPI bundle and Surefire reports. The Ubuntu bundle is canonical. A dependent job generates GitHub provenance and SBOM attestations for the exact Ubuntu HPI/SBOM after both matrix jobs pass. The workflow does not run on ordinary pushes, create tags, create releases, or publish to Jenkins.
 
@@ -38,3 +37,5 @@ The preflight verifies candidate source, workflow identity, successful Ubuntu an
 The candidate workflow grants read-only source permissions to build jobs. Only the separate publication job receives `contents: write`; it also requires `actions: read` and `attestations: read`. Actions are pinned to reviewed full commit SHAs. No long-lived publication token, telemetry, engine download, or `pull_request_target` workflow is introduced. Artifacts are retained for 30 days, so owner approval should occur while the candidate remains available; expired candidates must be rebuilt and requalified at a new version.
 
 GitHub Releases are a manual distribution route only. They do not make the plugin official, do not create an Update Center entry, and do not satisfy Jenkins hosting or licensing review.
+
+`.github/workflows/cd.yaml` is the separate official Jenkins CD entry point. It is manual-only, defaults to `validate_only: true`, and grants the reusable workflow only its template-required `checks: read` and `contents: write` permissions. No CD run or publication is triggered as part of CAJ8; an owner must deliberately dispatch with publication enabled after hosting approval and release authorization.

@@ -110,7 +110,7 @@ def verify(directory: Path, version: str, source_revision: str, expected_hpi_sha
         or plugin.get("hpiSizeBytes") != hpi.stat().st_size
     ):
         raise ValueError("build provenance does not describe this HPI and source revision")
-    if plugin.get("runtimePluginDependencies") != ["structs:362.va_b_695ef4fdf9"]:
+    if plugin.get("runtimePluginDependencies") != []:
         raise ValueError("runtime plugin dependency inventory differs from the qualified HPI")
     sbom = json.loads((directory / "cloudattack-sbom.json").read_text(encoding="utf-8"))
     if sbom.get("bomFormat") != "CycloneDX" or sbom.get("specVersion") != "1.6":

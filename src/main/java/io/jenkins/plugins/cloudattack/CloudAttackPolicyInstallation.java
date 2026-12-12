@@ -239,8 +239,10 @@ public final class CloudAttackPolicyInstallation extends ToolInstallation
         }
 
         public ListBoxModel doFillModeItems() {
-            Jenkins.get().checkPermission(Jenkins.ADMINISTER);
             ListBoxModel items = new ListBoxModel();
+            if (!Jenkins.get().hasPermission(Jenkins.ADMINISTER)) {
+                return items;
+            }
             items.add("Report only", EnginePolicy.Mode.REPORT_ONLY.cliValue());
             items.add("New or changed", EnginePolicy.Mode.NEW_OR_CHANGED.cliValue());
             items.add("All findings", EnginePolicy.Mode.ALL.cliValue());
@@ -248,8 +250,10 @@ public final class CloudAttackPolicyInstallation extends ToolInstallation
         }
 
         public ListBoxModel doFillMinimumSeverityItems() {
-            Jenkins.get().checkPermission(Jenkins.ADMINISTER);
             ListBoxModel items = new ListBoxModel();
+            if (!Jenkins.get().hasPermission(Jenkins.ADMINISTER)) {
+                return items;
+            }
             for (EnginePolicy.Severity severity : EnginePolicy.Severity.values()) {
                 items.add(severity.name(), severity.name());
             }
@@ -257,8 +261,10 @@ public final class CloudAttackPolicyInstallation extends ToolInstallation
         }
 
         public ListBoxModel doFillIncompleteAnalysisItems() {
-            Jenkins.get().checkPermission(Jenkins.ADMINISTER);
             ListBoxModel items = new ListBoxModel();
+            if (!Jenkins.get().hasPermission(Jenkins.ADMINISTER)) {
+                return items;
+            }
             items.add("Block the build (recommended)", EnginePolicy.IncompleteAnalysis.BLOCK.cliValue());
             items.add("Report incomplete analysis", EnginePolicy.IncompleteAnalysis.REPORT.cliValue());
             return items;

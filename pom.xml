@@ -9,11 +9,11 @@
   </parent>
   <groupId>io.jenkins.plugins</groupId>
   <artifactId>cloudattack</artifactId>
-  <version>${revision}${changelist}</version>
+  <version>${changelist}</version>
   <packaging>hpi</packaging>
   <name>CloudAttack Security</name>
   <description>Native Jenkins integration for administrator-managed CloudAttack Community scans on build agents.</description>
-  <url>https://github.com/ic-governance-systems/cloudattack-jenkins-plugin</url>
+  <url>https://github.com/jenkinsci/${project.artifactId}-plugin</url>
   <licenses>
     <license>
       <name>MIT License</name>
@@ -21,26 +21,22 @@
       <distribution>repo</distribution>
     </license>
   </licenses>
-  <developers>
-    <developer>
-      <name>IC Governance Systems Ltd</name>
-      <organization>IC Governance Systems Ltd</organization>
-    </developer>
-  </developers>
   <scm>
-    <connection>scm:git:https://github.com/ic-governance-systems/cloudattack-jenkins-plugin.git</connection>
-    <developerConnection>scm:git:ssh://git@github.com/ic-governance-systems/cloudattack-jenkins-plugin.git</developerConnection>
+    <connection>scm:git:https://github.com/jenkinsci/cloudattack-plugin.git</connection>
+    <developerConnection>scm:git:ssh://git@github.com/jenkinsci/cloudattack-plugin.git</developerConnection>
     <tag>HEAD</tag>
-    <url>https://github.com/ic-governance-systems/cloudattack-jenkins-plugin</url>
+    <url>https://github.com/jenkinsci/cloudattack-plugin</url>
   </scm>
   <properties>
-    <revision>0.1.0</revision>
-    <changelist>-SNAPSHOT</changelist>
+    <changelist>999999-SNAPSHOT</changelist>
     <build.revision>development</build.revision>
-    <project.build.outputTimestamp>2000-01-01T00:00:00Z</project.build.outputTimestamp>
-    <jenkins.version>2.580.3</jenkins.version>
-    <java.level>21</java.level>
-    <maven.compiler.release>21</maven.compiler.release>
+    <jenkins.baseline>2.580</jenkins.baseline>
+    <jenkins.version>${jenkins.baseline}.3</jenkins.version>
+    <hpi.strictBundledArtifacts>true</hpi.strictBundledArtifacts>
+    <banObsoleteDependencyOverrides.skip>false</banObsoleteDependencyOverrides.skip>
+    <ban-junit4-imports.skip>false</ban-junit4-imports.skip>
+    <ban-deprecated-stapler.skip>false</ban-deprecated-stapler.skip>
+    <ban-commons-lang-2.skip>false</ban-commons-lang-2.skip>
     <spotless.check.skip>false</spotless.check.skip>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
@@ -49,8 +45,8 @@
     <dependencies>
       <dependency>
         <groupId>io.jenkins.tools.bom</groupId>
-        <artifactId>bom-2.580.x</artifactId>
-        <version>7436.v02974117228b_</version>
+        <artifactId>bom-${jenkins.baseline}.x</artifactId>
+        <version>7499.v83b_a_de8d2a_25</version>
         <type>pom</type>
         <scope>import</scope>
       </dependency>
@@ -59,21 +55,7 @@
   <dependencies>
     <dependency>
       <groupId>org.jenkins-ci.plugins</groupId>
-      <artifactId>structs</artifactId>
-    </dependency>
-    <dependency>
-      <groupId>org.jenkins-ci.main</groupId>
-      <artifactId>jenkins-test-harness</artifactId>
-      <scope>test</scope>
-    </dependency>
-    <dependency>
-      <groupId>org.jenkins-ci.plugins</groupId>
       <artifactId>junit</artifactId>
-      <scope>test</scope>
-    </dependency>
-    <dependency>
-      <groupId>org.junit.jupiter</groupId>
-      <artifactId>junit-jupiter</artifactId>
       <scope>test</scope>
     </dependency>
   </dependencies>

@@ -7,10 +7,10 @@
 - Runtime Java: 21 or 25 for controller and agent on this Jenkins baseline.
 - Maven: 3.9.6 or newer; the development environment has Maven 3.9.9.
 - Jenkins plugin parent: `org.jenkins-ci.plugins:plugin:6.2250.va_d01d559a_209`.
-- Jenkins dependency BOM: `io.jenkins.tools.bom:bom-2.580.x:7436.v02974117228b_`.
+- Jenkins dependency BOM: `io.jenkins.tools.bom:bom-2.580.x:7499.v83b_a_de8d2a_25`.
 - Initial engine integration: separately distributed CloudAttack Community v1.1.0.
 
-The Jenkins LTS, parent and BOM are pinned together. The plugin artifact ID `cloudattack` was checked against the official Jenkins Update Center index on 2026-12-05; check again before hosting review. No engine dependencies or binaries are in the project.
+The Jenkins LTS, parent and BOM are pinned together. The plugin artifact ID `cloudattack` was checked against the official Jenkins Update Center index on 2026-12-05; check again before hosting review. No engine dependencies or binaries are in the project. The POM uses Jenkins CD's `999999-SNAPSHOT` development version and the incrementals extension; the historical candidate workflow sets its approved `0.1.0-rc.N` version explicitly.
 
 ## Build and qualification
 
@@ -24,7 +24,9 @@ The engine path is required for the real v1.1.0 integration regression. The CI w
 
 The Windows executor fixtures use a Java-only synthetic scanner packaged as a native app image by the JDK's `jpackage` on the Jenkins test agent; Linux uses an executable synthetic fixture. These cover adapter behavior without standing in for the real-engine regression, which invokes the pinned v1.1.0 CLI directly and through the Jenkins builder. CI runs the full command on `ubuntu-latest` and `windows-latest`. The fail-closed Surefire guard requires all 19 `LauncherEngineExecutorTest` cases, including the pinned real-engine and CAJ5 remoting cases, and all 3 `CloudAttackReportingHarnessTest` cases to execute without skips. The reporting Harness opens actual Jenkins build and project report URLs, exercises filtering, exports and authorization, and checks controller restart persistence and build deletion.
 
-Development uses the Maven CI-friendly `revision` and `changelist` properties. Defaults are `0.1.0-SNAPSHOT`; `-Dchangelist=-rc.1` produces the initial candidate version `0.1.0-rc.1`. Candidate builds set `project.build.outputTimestamp` to the exact source commit timestamp, add the full source SHA to the HPI manifest, and remove private snapshot descriptions. Run `mvn -B help:evaluate -Dexpression=project.version -q -DforceStdout` to inspect the effective version. See [`release-process.md`](release-process.md).
+Development uses Jenkins CD's changelist-only version. The POM defaults to `999999-SNAPSHOT`; official Jenkins release builds use the incrementals extension to generate `<commit-count>.v<commit-id>` versions. The historical candidate workflow explicitly sets `-Dchangelist=0.1.0-rc.1` (or its validated final-candidate version), the source commit timestamp and full source SHA. Run `mvn -B help:evaluate -Dexpression=project.version -q -DforceStdout` for the development version, and add `-Dchangelist=0.1.0-rc.1` to inspect a historical candidate. See [`release-process.md`](release-process.md).
+
+The official Jenkins `buildPlugin` shared pipeline currently has no per-agent setup hook for checking out and compiling this separately maintained pinned Go engine before the Maven tests. The real-engine tests therefore remain fail-closed when `cloudattack.test.engine` is absent; do not convert them to optional skips. GitHub Actions continues to provision the exact read-only engine source and executable on both OS runners. Coordinate with Jenkins infrastructure maintainers before expecting the official pipeline to pass those engine-dependent tests.
 
 The reporting Harness uses only synthetic inputs and scanner fixtures except for the existing pinned real-engine integration regression. It does not require or alter the retained owner Jenkins home. Report action data is serialized with the Jenkins build; use the Harness restart/delete tests when changing action persistence or report lifecycle code. The project dashboard history limit is 30; do not add an indexer or unbounded history walk.
 
@@ -92,7 +94,7 @@ The CAJ2 Windows qualification on 2026-12-06 used Windows 11 AMD64, Java 21.0.13
 
 Windows executor fixtures are synthetic Java programs packaged by the agent JDK's `jpackage` as a native test app image; Linux executor fixtures retain the shell-script test fixture. The fixture tests cover valid IAM/Terraform invocation, gate block, scanner error, unexpected exit, invalid identity, timeout, cancellation, unsafe input, excessive output, selected policy behavior, workspace-config isolation and pinned policy files. They exercise the production `Launcher` adapter but do not run CloudAttack Community. The CAJ2 historical qualification ran eight executor cases; the CAJ3 branch updates the CI guard to require all eleven.
 
-The verified HPI inspection found plugin ID `cloudattack`, version `0.1.0-SNAPSHOT`, minimum Jenkins `2.568.3`, MIT plugin metadata, and the declared Jenkins dependency `structs:362.va_b_695ef4fdf9`. The embedded plugin JAR contains its license/notice and Jelly resources. The HPI and embedded JAR contain no CloudAttack executable or engine source. CAJ2 owner runtime evidence and hosted CI acceptance are recorded in `roadmap.md`.
+Earlier CAJ1–CAJ7 HPIs predate CAJ8 and may declare `structs:362.va_b_695ef4fdf9`; the current source removes that redundant dependency because plugin code uses only `@Symbol`, supplied by Jenkins core. The CAJ8 local Maven HPI was 101,130 bytes (SHA-256 `4fd4a8ba4f8f1c4715225df08322f41674989bd8cfde063bf85be35e75df120a`), with an empty/absent `Plugin-Dependencies` manifest entry, CloudAttack dashboard Jelly resources, and no bundled engine. It was built from uncommitted CAJ8 changes while its manifest build identity remained the base checkout SHA, so it is only a local inspection artifact; rebuild the HPI from the committed and hosted-qualified source before distribution. CAJ2 owner runtime evidence and hosted CI acceptance are recorded in `roadmap.md`.
 
 ## Recorded development environment
 
@@ -134,4 +136,4 @@ The CAJ5 remote-agent tests use file markers with bounded waits rather than fixe
 
 ## CAJ6 security qualification
 
-The Harness uses Jenkins 2.580.3 LTS and BOM `7436.v02974117228b_`, the patched LTS baseline selected after reviewing the 2026-10-28 Jenkins core advisory. Run `mvn -B clean verify` with the pinned Community v1.1.0 test executable outside Maven `target`; hosted CI builds it from the pinned source revision in `.ci-engine` and stores the executable in runner temporary storage. Review [`security-hardening.md`](security-hardening.md) for dependency scope, advisories and residual risks. Do not run security tests against production infrastructure or real customer data.
+The earlier CAJ6 Harness run used BOM `7436.v02974117228b_`. Current qualification uses Jenkins 2.580.3 with BOM `7499.v83b_a_de8d2a_25`, selected in the CAJ8 POM. Run `mvn -B clean verify` with the pinned Community v1.1.0 test executable outside Maven `target`; hosted CI builds it from the pinned source revision in `.ci-engine` and stores the executable in runner temporary storage. Review [`security-hardening.md`](security-hardening.md) for dependency scope, advisories and residual risks. Do not run security tests against production infrastructure or real customer data.

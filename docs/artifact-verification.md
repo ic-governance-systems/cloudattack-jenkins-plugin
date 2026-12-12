@@ -5,7 +5,7 @@ The release bundle contains:
 - `cloudattack.hpi` — the canonical Ubuntu-produced Jenkins plugin.
 - `SHA256SUMS` — SHA-256 checksums for the HPI, SBOM, provenance JSON and release notes.
 - `cloudattack-sbom.json` — CycloneDX 1.6 inventory for the exact candidate build.
-- `build-provenance.json` — source SHA, version, HPI digest/size, Jenkins and Java baselines, runtime plugin dependency and engine compatibility pin.
+- `build-provenance.json` — source SHA, version, HPI digest/size, Jenkins and Java baselines, runtime plugin dependency inventory and engine compatibility pin.
 - `release-notes.md` — the notes attached to that exact version.
 
 Windows CI also qualifies and uploads its HPI/report artifact; the Ubuntu HPI is the canonical release candidate. Do not substitute the Windows-built HPI during publication.

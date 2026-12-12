@@ -8,14 +8,20 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import hudson.model.FreeStyleBuild;
 import hudson.model.FreeStyleProject;
+import hudson.security.ACL;
+import hudson.security.ACLContext;
+import hudson.security.FullControlOnceLoggedInAuthorizationStrategy;
 import hudson.tasks.Builder;
 import hudson.util.FormValidation;
+import hudson.util.ListBoxModel;
 import java.util.Arrays;
 import jenkins.model.Jenkins;
 import org.jenkinsci.Symbol;
 import org.junit.jupiter.api.Test;
 import org.jvnet.hudson.test.JenkinsRule;
 import org.jvnet.hudson.test.junit.jupiter.WithJenkins;
+import org.springframework.security.authentication.AnonymousAuthenticationToken;
+import org.springframework.security.core.authority.AuthorityUtils;
 
 @WithJenkins
 class CloudAttackBuilderTest {
@@ -30,6 +36,32 @@ class CloudAttackBuilderTest {
         Symbol symbol = CloudAttackBuilder.DescriptorImpl.class.getAnnotation(Symbol.class);
         assertNotNull(symbol);
         assertTrue(Arrays.asList(symbol.value()).contains("cloudAttack"));
+    }
+
+    @Test
+    void buildStepDropdownsRequireReadPermissionAndReturnNoValuesToUnauthorizedUsers(JenkinsRule j) {
+        CloudAttackBuilder.DescriptorImpl descriptor =
+                Jenkins.get().getDescriptorByType(CloudAttackBuilder.DescriptorImpl.class);
+        CloudAttackToolInstallation.DescriptorImpl tools =
+                Jenkins.get().getDescriptorByType(CloudAttackToolInstallation.DescriptorImpl.class);
+        tools.setInstallations(new CloudAttackToolInstallation(
+                "secret-installation", "/opt/cloudattack", "1.1.0", "a".repeat(64), 60));
+        tools.save();
+        assertTrue(descriptor.doFillInstallationNameItems().stream()
+                .anyMatch(item -> "secret-installation".equals(item.value)));
+        assertFalse(descriptor.doFillInputTypeItems().isEmpty());
+        assertFalse(descriptor.doFillPolicyInstallationNameItems().isEmpty());
+
+        FullControlOnceLoggedInAuthorizationStrategy authorization = new FullControlOnceLoggedInAuthorizationStrategy();
+        authorization.setAllowAnonymousRead(false);
+        j.jenkins.setAuthorizationStrategy(authorization);
+        try (ACLContext ignored = ACL.as2(new AnonymousAuthenticationToken(
+                "builder-dropdown-test", "anonymous", AuthorityUtils.createAuthorityList("ROLE_ANONYMOUS")))) {
+            ListBoxModel installations = descriptor.doFillInstallationNameItems();
+            assertTrue(installations.isEmpty(), "anonymous callers cannot enumerate trusted tool names");
+            assertTrue(descriptor.doFillInputTypeItems().isEmpty());
+            assertTrue(descriptor.doFillPolicyInstallationNameItems().isEmpty());
+        }
     }
 
     @Test

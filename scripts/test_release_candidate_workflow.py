@@ -26,6 +26,13 @@ class ReleaseCandidateWorkflowTests(unittest.TestCase):
         self.assertIn("fetch-depth: 1", checkout)
         self.assertIn("persist-credentials: false", checkout)
 
+    def test_historical_candidate_version_overrides_changelist_only(self) -> None:
+        verify = self.step_block("Verify, test, run static checks, and package candidate HPI")
+        self.assertIn('"-Dchangelist=${{ steps.metadata.outputs.version }}"', verify)
+        self.assertNotIn("-Drevision=", verify)
+        self.assertIn('"-Dbuild.revision=${{ github.sha }}"', verify)
+        self.assertIn('"-Dproject.build.outputTimestamp=${{ steps.metadata.outputs.output_timestamp }}"', verify)
+
     def test_missing_candidate_bundle_artifacts_fail_the_matrix_job(self) -> None:
         upload = self.step_block("Upload candidate HPI, SBOM, checksum, provenance, and notes")
         self.assertIn("uses: actions/upload-artifact@", upload)

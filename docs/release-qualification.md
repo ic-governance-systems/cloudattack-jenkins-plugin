@@ -15,7 +15,7 @@ Required candidate results:
 - Ubuntu and Windows candidate artifacts and test reports upload successfully.
 - Ubuntu HPI and SBOM attestations verify against the candidate repository/workflow.
 
-The currently hosted CI #11 evidence qualifies the CAJ6 source commit, not the later CAJ7 release-tool changes. Artifact payloads were not downloadable to this workspace; the run, jobs, upload steps and artifact metadata were inspected. CAJ7 candidate workflow runs are still required after its changes are reviewed and signed.
+Hosted CI #11 remains evidence for the CAJ6 source only. CAJ7 candidate workflow run [48970977456](https://github.com/ic-governance-systems/cloudattack-jenkins-plugin/actions/runs/48970977456) succeeded for source `8ec147cec41edde6098c23a20438db1e96715b43`: Ubuntu job `150621496115`, Windows job `150621496267`, and canonical attestation job `150623333663` passed; both candidate bundles and test-report artifacts uploaded, and provenance/SBOM attestations completed. These results do not cover later CAJ8 changes. No hosted candidate qualification has yet run for the CAJ8 working source.
 
 ## Reproducibility method
 
@@ -25,7 +25,7 @@ The HPI Maven plugin supports normalized output timestamps. Maven's reproducible
 
 ## Initial clean-install and upgrade matrix
 
-Use a disposable Jenkins home and `java -jar jenkins.war` for Jenkins 2.580.3 with Java 21. Install the declared `structs` plugin, then install the exact candidate HPI through **Manage Jenkins > Plugins > Advanced** (or the standard `.jpi` filesystem install mechanism) and restart. Connect a separate test agent process; do not use the owner's existing Jenkins home.
+Use a disposable Jenkins home and `java -jar jenkins.war` for Jenkins 2.580.3 with Java 21. Install any runtime plugin dependencies listed in the exact candidate HPI manifest before installing that HPI through **Manage Jenkins > Plugins > Advanced** (or the standard `.jpi` filesystem install mechanism), then restart. The CAJ8 POM removes the redundant Structs dependency; verify the actual candidate manifest rather than relying on earlier RC evidence. Connect a separate test agent process; do not use the owner's existing Jenkins home.
 
 Check plugin load/version, dependency resolution, Tools UI, policy setup, Freestyle builder, real pinned v1.1.0 scan, safe success, strict gate block, report page and project page, authorized JSON/SARIF exports, controller restart persistence, and that the plugin is not loaded on an incompatible Jenkins baseline. Record the version and digest actually installed.
 
@@ -33,7 +33,7 @@ For upgrade checks, use a synthetic Jenkins home populated from an approved prev
 
 ## Current results and limits
 
-CI #11 is the CAJ6 hosted run and does not qualify CAJ7 changes. CAJ7 local build, reproducibility and clean-install results are recorded below. No Windows/Ubuntu byte parity, hosted candidate qualification, public release, or Jenkins Update Center availability is inferred from that earlier run.
+CI #11 is the CAJ6 hosted run; the later successful CAJ7 candidate run is recorded above and qualifies only its exact source SHA. CAJ7 local build, reproducibility and clean-install results are recorded below. No Windows/Ubuntu byte parity, CAJ8 hosted qualification, public release, or Jenkins Update Center availability is inferred from those runs.
 
 ## CAJ7 local qualification evidence (2026-12-09)
 
@@ -51,7 +51,7 @@ Two nonqualifying `mvn -B clean package -DskipTests` packaging comparisons produ
 
 ## Release gates still outstanding
 
-No CAJ7 release-candidate workflow has run for the uncommitted working tree. The successful hosted CAJ6 CI run does not qualify these release changes, so there is no hosted Ubuntu/Windows candidate result, candidate artifact, or GitHub attestation yet. The owner must review a signed commit and dispatch the candidate workflow on `main`; the Ubuntu artifact is canonical and the Windows job remains mandatory.
+At the time of this local CAJ7 qualification record (2026-12-09), no candidate workflow had run for that uncommitted tree. The later hosted CAJ7 run `48970977456` succeeded for exact source `8ec147cec41edde6098c23a20438db1e96715b43`, with Ubuntu, Windows, and canonical attestation jobs passing as recorded above. That evidence does not qualify this later CAJ8 working tree. Local GPG verification of the CAJ7 source commit was unavailable because the corresponding public key was not present; do not infer signature verification from the workflow result. The owner must rerun candidate qualification for a signed, committed CAJ8 source before distribution; Ubuntu remains canonical and Windows remains mandatory.
 
 The following are not proven by local Harness or the clean-install smoke check: independent Ubuntu x86-64 agent execution and agent-service restart; successful and blocked real-engine scans through a separately deployed agent; clean upgrade from the development Jenkins home; live build and project dashboard review; authorized JSON/SARIF download and redaction; unauthorized direct URL rejection; report/configuration persistence after controller restart; build deletion and retention; trusted filesystem permissions; and behavior on an incompatible Jenkins baseline. The consolidated owner procedure is in `docs/installation.md` and `docs/cross-platform-qualification.md`.
 
