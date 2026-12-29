@@ -115,6 +115,8 @@ public final class CloudAttackRunAction implements Action, jenkins.model.RunActi
         return new DashboardPage(all, selectedIndex, selected, severity, query, page, omittedScanCount);
     }
 
+    // Read-only export of bounded persisted report data; checkRead enforces Item.READ before serialization.
+    @SuppressWarnings("lgtm[jenkins/csrf]")
     public void doJson(StaplerRequest2 request, StaplerResponse2 response) throws IOException {
         checkRead();
         response.setContentType("application/json; charset=UTF-8");
@@ -125,6 +127,8 @@ public final class CloudAttackRunAction implements Action, jenkins.model.RunActi
         response.getWriter().write(toJson());
     }
 
+    // Read-only export of bounded persisted report data; checkRead enforces Item.READ before serialization.
+    @SuppressWarnings("lgtm[jenkins/csrf]")
     public void doSarif(StaplerRequest2 request, StaplerResponse2 response) throws IOException {
         checkRead();
         response.setContentType("application/sarif+json; charset=UTF-8");
