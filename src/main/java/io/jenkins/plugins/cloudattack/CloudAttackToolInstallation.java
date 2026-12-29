@@ -18,6 +18,7 @@ import net.sf.json.JSONObject;
 import org.kohsuke.stapler.DataBoundConstructor;
 import org.kohsuke.stapler.QueryParameter;
 import org.kohsuke.stapler.StaplerRequest2;
+import org.kohsuke.stapler.verb.POST;
 
 /** Administrator-configured CloudAttack Community executable for Jenkins agents. */
 public final class CloudAttackToolInstallation extends ToolInstallation
@@ -174,6 +175,7 @@ public final class CloudAttackToolInstallation extends ToolInstallation
             return configured;
         }
 
+        @POST
         public FormValidation doCheckName(@QueryParameter String value) {
             Jenkins.get().checkPermission(Jenkins.ADMINISTER);
             try {
@@ -199,6 +201,7 @@ public final class CloudAttackToolInstallation extends ToolInstallation
             return FormValidation.ok("The path will be checked on the assigned agent.");
         }
 
+        @POST
         public FormValidation doCheckExpectedVersion(@QueryParameter String value) {
             Jenkins.get().checkPermission(Jenkins.ADMINISTER);
             try {
@@ -209,6 +212,7 @@ public final class CloudAttackToolInstallation extends ToolInstallation
             }
         }
 
+        @POST
         public FormValidation doCheckExpectedSha256(@QueryParameter String value) {
             Jenkins.get().checkPermission(Jenkins.ADMINISTER);
             try {
@@ -219,6 +223,7 @@ public final class CloudAttackToolInstallation extends ToolInstallation
             }
         }
 
+        @POST
         public FormValidation doCheckTimeoutSeconds(@QueryParameter String value) {
             Jenkins.get().checkPermission(Jenkins.ADMINISTER);
             try {

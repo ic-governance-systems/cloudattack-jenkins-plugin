@@ -19,6 +19,7 @@ import hudson.tools.ToolInstallation;
 import hudson.tools.ToolInstaller;
 import java.io.IOException;
 import java.util.List;
+import jenkins.model.Jenkins;
 import org.htmlunit.FailingHttpStatusCodeException;
 import org.htmlunit.html.HtmlElement;
 import org.htmlunit.html.HtmlInput;
@@ -36,7 +37,7 @@ class CloudAttackPolicyConfigurationUiTest {
     private static final String DIGEST = "a".repeat(64);
 
     @Test
-    void globalToolsPageAddsPolicyAndJobCanSelectSavedPolicy(JenkinsRule j) throws Exception {
+    void globalToolsPageAddsPolicyAndJobCanSelectSavedPolicy(JenkinsRule j) throws Throwable {
         try (var web = j.createWebClient()) {
             web.getOptions().setJavaScriptEnabled(true);
             HtmlPage page = web.goTo("configureTools/");
@@ -111,6 +112,25 @@ class CloudAttackPolicyConfigurationUiTest {
                     "production",
                     job.getBuildersList().get(CloudAttackBuilder.class).getPolicyInstallationName());
         }
+
+        j.restart();
+        CloudAttackPolicyInstallation restartedPolicy = Jenkins.get()
+                .getDescriptorByType(CloudAttackPolicyInstallation.DescriptorImpl.class)
+                .findInstallation("production");
+        assertNotNull(restartedPolicy, "global policy installation survives a controller restart");
+        assertEquals("/opt/cloudattack/policies", restartedPolicy.getHome());
+        assertEquals("new-or-changed", restartedPolicy.getMode());
+        assertEquals("CRITICAL", restartedPolicy.getMinimumSeverity());
+        assertEquals("block", restartedPolicy.getIncompleteAnalysis());
+        assertEquals("baseline.json", restartedPolicy.getBaselineFile());
+        assertEquals(DIGEST, restartedPolicy.getBaselineSha256());
+        assertEquals("exceptions.json", restartedPolicy.getExceptionsFile());
+        assertEquals(DIGEST, restartedPolicy.getExceptionsSha256());
+        FreeStyleProject restartedJob = Jenkins.get().getItemByFullName("policy-picker", FreeStyleProject.class);
+        assertNotNull(restartedJob, "job policy selection survives a controller restart");
+        assertEquals(
+                "production",
+                restartedJob.getBuildersList().get(CloudAttackBuilder.class).getPolicyInstallationName());
     }
 
     @Test
@@ -165,6 +185,7 @@ class CloudAttackPolicyConfigurationUiTest {
         assertFalse(
                 descriptor.doFillIncompleteAnalysisItems().isEmpty(),
                 "an administrator receives incomplete-analysis choices");
+        assertEquals(hudson.util.FormValidation.Kind.OK, descriptor.doCheckMode("all").kind);
         j.jenkins.setAuthorizationStrategy(new FullControlOnceLoggedInAuthorizationStrategy());
 
         try (ACLContext ignored = ACL.as2(new AnonymousAuthenticationToken(
@@ -172,6 +193,8 @@ class CloudAttackPolicyConfigurationUiTest {
             assertTrue(descriptor.doFillModeItems().isEmpty(), "unauthorized callers receive no policy values");
             assertTrue(descriptor.doFillMinimumSeverityItems().isEmpty());
             assertTrue(descriptor.doFillIncompleteAnalysisItems().isEmpty());
+            assertThrows(AccessDeniedException.class, () -> descriptor.doCheckMode("all"));
+            assertThrows(AccessDeniedException.class, () -> descriptor.doCheckExceptionsSha256("a".repeat(64)));
             assertThrows(AccessDeniedException.class, () -> descriptor.doCheckHome(new java.io.File("/opt/policies")));
         }
     }

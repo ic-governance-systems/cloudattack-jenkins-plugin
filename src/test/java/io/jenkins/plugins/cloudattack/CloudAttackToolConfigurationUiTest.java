@@ -16,6 +16,7 @@ import hudson.tools.ToolInstallation;
 import hudson.tools.ToolInstaller;
 import java.io.IOException;
 import java.util.List;
+import jenkins.model.Jenkins;
 import org.htmlunit.FailingHttpStatusCodeException;
 import org.htmlunit.html.HtmlElement;
 import org.htmlunit.html.HtmlInput;
@@ -28,7 +29,7 @@ import org.jvnet.hudson.test.junit.jupiter.WithJenkins;
 @WithJenkins
 class CloudAttackToolConfigurationUiTest {
     @Test
-    void globalToolsPageAddsSavesAndReloadsInstallationAndJobCanSelectIt(JenkinsRule j) throws Exception {
+    void globalToolsPageAddsSavesAndReloadsInstallationAndJobCanSelectIt(JenkinsRule j) throws Throwable {
         try (var web = j.createWebClient()) {
             web.getOptions().setJavaScriptEnabled(true);
             HtmlPage page = web.goTo("configureTools/");
@@ -89,6 +90,21 @@ class CloudAttackToolConfigurationUiTest {
                     job.getBuildersList().get(CloudAttackBuilder.class).getInstallationName());
             assertNotNull(job);
         }
+
+        j.restart();
+        CloudAttackToolInstallation restartedInstallation = Jenkins.get()
+                .getDescriptorByType(CloudAttackToolInstallation.DescriptorImpl.class)
+                .findInstallation("ui-approved-v1");
+        assertNotNull(restartedInstallation, "global CLI installation survives a controller restart");
+        assertEquals("/opt/cloudattack", restartedInstallation.getHome());
+        assertEquals("1.1.0", restartedInstallation.getExpectedVersion());
+        assertEquals("a".repeat(64), restartedInstallation.getExpectedSha256());
+        assertEquals(120, restartedInstallation.getTimeoutSeconds());
+        FreeStyleProject restartedJob = Jenkins.get().getItemByFullName("installation-picker", FreeStyleProject.class);
+        assertNotNull(restartedJob, "job configuration survives a controller restart");
+        assertEquals(
+                "ui-approved-v1",
+                restartedJob.getBuildersList().get(CloudAttackBuilder.class).getInstallationName());
     }
 
     @Test

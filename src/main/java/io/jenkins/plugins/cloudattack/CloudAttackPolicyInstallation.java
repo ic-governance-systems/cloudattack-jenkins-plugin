@@ -18,6 +18,7 @@ import net.sf.json.JSONObject;
 import org.kohsuke.stapler.DataBoundConstructor;
 import org.kohsuke.stapler.QueryParameter;
 import org.kohsuke.stapler.StaplerRequest2;
+import org.kohsuke.stapler.verb.POST;
 
 /** Administrator-managed gate settings and pinned baseline/exception files on build agents. */
 public final class CloudAttackPolicyInstallation extends ToolInstallation
@@ -214,6 +215,7 @@ public final class CloudAttackPolicyInstallation extends ToolInstallation
             return configured;
         }
 
+        @POST
         public FormValidation doCheckName(@QueryParameter String value) {
             Jenkins.get().checkPermission(Jenkins.ADMINISTER);
             try {
@@ -238,6 +240,8 @@ public final class CloudAttackPolicyInstallation extends ToolInstallation
             }
         }
 
+        // Bounded static choices; ADMINISTER is required and no state or external resource is accessed.
+        @SuppressWarnings("lgtm[jenkins/csrf]")
         public ListBoxModel doFillModeItems() {
             ListBoxModel items = new ListBoxModel();
             if (!Jenkins.get().hasPermission(Jenkins.ADMINISTER)) {
@@ -249,6 +253,8 @@ public final class CloudAttackPolicyInstallation extends ToolInstallation
             return items;
         }
 
+        // Bounded static enum choices; ADMINISTER is required and no state or external resource is accessed.
+        @SuppressWarnings("lgtm[jenkins/csrf]")
         public ListBoxModel doFillMinimumSeverityItems() {
             ListBoxModel items = new ListBoxModel();
             if (!Jenkins.get().hasPermission(Jenkins.ADMINISTER)) {
@@ -260,6 +266,8 @@ public final class CloudAttackPolicyInstallation extends ToolInstallation
             return items;
         }
 
+        // Bounded static choices; ADMINISTER is required and no state or external resource is accessed.
+        @SuppressWarnings("lgtm[jenkins/csrf]")
         public ListBoxModel doFillIncompleteAnalysisItems() {
             ListBoxModel items = new ListBoxModel();
             if (!Jenkins.get().hasPermission(Jenkins.ADMINISTER)) {
@@ -270,6 +278,7 @@ public final class CloudAttackPolicyInstallation extends ToolInstallation
             return items;
         }
 
+        @POST
         public FormValidation doCheckMode(@QueryParameter String value) {
             Jenkins.get().checkPermission(Jenkins.ADMINISTER);
             try {
@@ -280,6 +289,7 @@ public final class CloudAttackPolicyInstallation extends ToolInstallation
             }
         }
 
+        @POST
         public FormValidation doCheckMinimumSeverity(@QueryParameter String value) {
             Jenkins.get().checkPermission(Jenkins.ADMINISTER);
             try {
@@ -290,6 +300,7 @@ public final class CloudAttackPolicyInstallation extends ToolInstallation
             }
         }
 
+        @POST
         public FormValidation doCheckIncompleteAnalysis(@QueryParameter String value) {
             Jenkins.get().checkPermission(Jenkins.ADMINISTER);
             try {
@@ -300,6 +311,7 @@ public final class CloudAttackPolicyInstallation extends ToolInstallation
             }
         }
 
+        @POST
         public FormValidation doCheckBaselineFile(@QueryParameter String value) {
             Jenkins.get().checkPermission(Jenkins.ADMINISTER);
             try {
@@ -310,11 +322,13 @@ public final class CloudAttackPolicyInstallation extends ToolInstallation
             }
         }
 
+        @POST
         public FormValidation doCheckBaselineSha256(@QueryParameter String value) {
             Jenkins.get().checkPermission(Jenkins.ADMINISTER);
             return checkDigest(value, "baseline");
         }
 
+        @POST
         public FormValidation doCheckExceptionsFile(@QueryParameter String value) {
             Jenkins.get().checkPermission(Jenkins.ADMINISTER);
             try {
@@ -325,6 +339,7 @@ public final class CloudAttackPolicyInstallation extends ToolInstallation
             }
         }
 
+        @POST
         public FormValidation doCheckExceptionsSha256(@QueryParameter String value) {
             Jenkins.get().checkPermission(Jenkins.ADMINISTER);
             return checkDigest(value, "exceptions");

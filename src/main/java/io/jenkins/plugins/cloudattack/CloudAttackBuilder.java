@@ -21,6 +21,7 @@ import org.jenkinsci.Symbol;
 import org.kohsuke.stapler.DataBoundConstructor;
 import org.kohsuke.stapler.DataBoundSetter;
 import org.kohsuke.stapler.QueryParameter;
+import org.kohsuke.stapler.verb.POST;
 
 /** Native build step that runs the administrator-selected CloudAttack CLI on its assigned agent. */
 public final class CloudAttackBuilder extends Builder implements SimpleBuildStep {
@@ -362,6 +363,8 @@ public final class CloudAttackBuilder extends Builder implements SimpleBuildStep
             return "CloudAttack Security";
         }
 
+        // Read-only, permission-gated installation names; no state, filesystem, or network access.
+        @SuppressWarnings("lgtm[jenkins/csrf]")
         public ListBoxModel doFillInstallationNameItems() {
             ListBoxModel items = new ListBoxModel();
             if (!Jenkins.get().hasPermission(Jenkins.READ)) {
@@ -378,6 +381,8 @@ public final class CloudAttackBuilder extends Builder implements SimpleBuildStep
             return items;
         }
 
+        // Bounded static enum choices; no state, filesystem, or network access.
+        @SuppressWarnings("lgtm[jenkins/csrf]")
         public ListBoxModel doFillInputTypeItems() {
             ListBoxModel items = new ListBoxModel();
             if (!Jenkins.get().hasPermission(Jenkins.READ)) {
@@ -388,6 +393,8 @@ public final class CloudAttackBuilder extends Builder implements SimpleBuildStep
             return items;
         }
 
+        // Read-only, permission-gated policy names; no state, filesystem, or network access.
+        @SuppressWarnings("lgtm[jenkins/csrf]")
         public ListBoxModel doFillPolicyInstallationNameItems() {
             ListBoxModel items = new ListBoxModel();
             if (!Jenkins.get().hasPermission(Jenkins.READ)) {
@@ -404,6 +411,7 @@ public final class CloudAttackBuilder extends Builder implements SimpleBuildStep
             return items;
         }
 
+        @POST
         public FormValidation doCheckInstallationName(@QueryParameter String value) {
             Jenkins.get().checkPermission(Jenkins.READ);
             CloudAttackToolInstallation.DescriptorImpl descriptor =
@@ -414,6 +422,7 @@ public final class CloudAttackBuilder extends Builder implements SimpleBuildStep
             return FormValidation.ok();
         }
 
+        @POST
         public FormValidation doCheckPolicyInstallationName(@QueryParameter String value) {
             Jenkins.get().checkPermission(Jenkins.READ);
             if (value == null || value.isBlank()) {
@@ -427,6 +436,7 @@ public final class CloudAttackBuilder extends Builder implements SimpleBuildStep
             return FormValidation.ok();
         }
 
+        @POST
         public FormValidation doCheckInputType(@QueryParameter String value) {
             Jenkins.get().checkPermission(Jenkins.READ);
             try {
@@ -437,6 +447,7 @@ public final class CloudAttackBuilder extends Builder implements SimpleBuildStep
             }
         }
 
+        @POST
         public FormValidation doCheckInputPath(@QueryParameter String value) {
             Jenkins.get().checkPermission(Jenkins.READ);
             try {
