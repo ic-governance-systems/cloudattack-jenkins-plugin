@@ -48,6 +48,10 @@ class CloudAttackReportingHarnessTest {
             HtmlAnchor dashboardLink = buildHome.getAnchorByText("CloudAttack Security");
             assertNotNull(dashboardLink, "the Jenkins build sidebar links to the CloudAttack report");
             assertTrue(dashboardLink.getHrefAttribute().contains("/cloudattack"));
+            HtmlPage projectHome = web.goTo("job/" + job.getName() + "/");
+            HtmlAnchor projectDashboardLink = projectHome.getAnchorByText("CloudAttack Security");
+            assertNotNull(projectDashboardLink, "the Jenkins job sidebar links to the project security page");
+            assertTrue(projectDashboardLink.getHrefAttribute().contains("cloudattack-security"));
 
             Page response = web.getPage(new URL(j.getURL(), "job/" + job.getName() + "/1/cloudattack/"));
             assertEquals(
@@ -58,6 +62,7 @@ class CloudAttackReportingHarnessTest {
             HtmlPage page = (HtmlPage) response;
             assertTrue(utf8Html(response), "build report response must declare UTF-8");
             assertTrue(page.asXml().contains("<html"), "build report uses the Jenkins page layout");
+            assertTrue(page.asXml().contains("id=\"main-panel\""), "build report is a native run subpage");
             assertTrue(page.asNormalizedText().contains("CloudAttack Security"));
             assertTrue(page.asNormalizedText().contains("Analysis complete"));
             assertTrue(page.asNormalizedText().contains("Download redacted JSON"));
@@ -82,6 +87,11 @@ class CloudAttackReportingHarnessTest {
                     "severity and text filters narrow the result list");
             assertFalse(html.contains("<script>alert('x')</script>"), "Jelly must escape untrusted finding text");
             assertTrue(html.contains("&lt;script&gt;"), "the untrusted title is present only as escaped text");
+            assertTrue(html.contains("class=\"jenkins-select\""), "the severity filter uses Jenkins select styling");
+            assertTrue(
+                    html.contains("class=\"jenkins-select__input\""),
+                    "the severity filter uses the Jenkins select input class");
+            assertTrue(html.contains("class=\"jenkins-input\""), "the finding search uses Jenkins input styling");
             assertFalse(html.contains("123456789012"), "account identifiers are redacted before rendering");
         }
 

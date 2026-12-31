@@ -526,11 +526,26 @@ class LauncherEngineExecutorTest {
     }
 
     @Test
-    void agentRejectsMissingInputAndSymbolicLinkEscape(JenkinsRule j) throws Exception {
+    void agentAcceptsInternalSymbolicLinkAndRejectsExternalEscape(JenkinsRule j) throws Exception {
         DumbSlave agent = createAgent(j);
         FilePath workspace = agent.getRootPath().child("path-check-workspace");
         workspace.mkdirs();
         assertThrows(IOException.class, () -> AgentFiles.validateInput(workspace, "missing.json"));
+
+        FilePath internal = workspace.child("internal-target");
+        internal.mkdirs();
+        internal.child("inside-input.json").write("{}", "UTF-8");
+        workspace.act(new CreateSymlinkCallable("inside", internal.getRemote()));
+        try {
+            assertTrue(workspace.child("inside").exists(), "the internal link fixture was not created");
+            assertEquals(
+                    2,
+                    AgentFiles.validateInput(workspace, "inside/inside-input.json")
+                            .size(),
+                    "a link that resolves to a regular file inside the workspace is valid");
+        } finally {
+            workspace.act(new DeleteLinkCallable("inside"));
+        }
 
         FilePath outside = agent.getRootPath().child("outside-input");
         outside.mkdirs();

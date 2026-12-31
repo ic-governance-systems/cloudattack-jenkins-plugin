@@ -53,9 +53,35 @@ class CloudAttackStaplerCsrfHarnessTest {
             HtmlPage toolsPage = admin.goTo("configureTools/");
             assertTrue(toolsPage.asNormalizedText().contains("CloudAttack Community CLI"));
             assertTrue(toolsPage.asNormalizedText().contains("CloudAttack Security Policy"));
+            for (String field : List.of(
+                    "Installation name",
+                    "Approved executable path on agents",
+                    "Expected engine version",
+                    "Expected executable SHA-256",
+                    "Execution timeout (seconds)",
+                    "Policy name",
+                    "Trusted policy directory on agents",
+                    "Gate mode",
+                    "Minimum severity",
+                    "Incomplete analysis")) {
+                assertFormLabel(toolsPage, field, "global Tools page");
+            }
+            assertNotNull(toolsPage.getFirstByXPath("//input[@name='_.name' and @value='csrf-cli']"));
+            assertNotNull(toolsPage.getFirstByXPath("//input[@name='_.home' and @value='/opt/cloudattack']"));
+            assertNotNull(toolsPage.getFirstByXPath("//input[@name='_.expectedVersion' and @value='1.1.0']"));
+            assertNotNull(
+                    toolsPage.getFirstByXPath("//input[@name='_.expectedSha256' and @value='" + "a".repeat(64) + "']"));
+            assertNotNull(toolsPage.getFirstByXPath("//input[@name='_.timeoutSeconds' and @value='120']"));
+            assertNotNull(toolsPage.getFirstByXPath("//select[@name='_.mode']/option[@value='report-only']"));
+            assertNotNull(toolsPage.getFirstByXPath("//select[@name='_.minimumSeverity']/option[@value='HIGH']"));
+            assertNotNull(toolsPage.getFirstByXPath("//select[@name='_.incompleteAnalysis']/option[@value='block']"));
             HtmlPage jobPage = admin.goTo("job/csrf-validation-job/configure");
-            assertTrue(jobPage.asNormalizedText().contains("Input path (workspace-relative)"));
-            assertTrue(jobPage.asNormalizedText().contains("Administrator-managed security policy"));
+            assertFormLabel(jobPage, "Input path (workspace-relative)", "job configuration page");
+            assertFormLabel(jobPage, "Input type", "job configuration page");
+            assertFormLabel(jobPage, "Administrator-managed security policy", "job configuration page");
+            assertNotNull(jobPage.getFirstByXPath("//option[@value='csrf-cli']"));
+            assertNotNull(jobPage.getFirstByXPath("//option[@value='csrf-policy']"));
+            assertNotNull(jobPage.getFirstByXPath("//option[@value='IAM_JSON']"));
 
             String crumbField = j.jenkins.getCrumbIssuer().getCrumbRequestField();
             HtmlInput crumbInput = toolsPage.getFirstByXPath("//input[@name='" + crumbField + "']");
@@ -182,6 +208,13 @@ class CloudAttackStaplerCsrfHarnessTest {
         Page response = web.getPage(new URL(j.getURL(), path));
         assertEquals(200, response.getWebResponse().getStatusCode());
         assertTrue(response.getWebResponse().getContentAsString().contains(expected), path + " includes " + expected);
+    }
+
+    private static void assertFormLabel(HtmlPage page, String label, String context) {
+        String xpath = "//*[normalize-space(.)='" + label + "']";
+        assertTrue(
+                page.getFirstByXPath(xpath) != null || page.asNormalizedText().contains(label),
+                context + " renders the " + label + " label");
     }
 
     private record ValidationEndpoint(String label, String url, String value) {}
