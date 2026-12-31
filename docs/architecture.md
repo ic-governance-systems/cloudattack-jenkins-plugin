@@ -10,7 +10,7 @@ CAJ1 accepted job configuration and deliberately failed closed because it did no
 
 1. An administrator manually provisions a CloudAttack Community 1.1.0 executable on approved agent machines and configures an installation name, agent path, expected version, SHA-256 and timeout. Jenkins Tool Locations can map paths per node. Jobs select only the installation name.
 2. The build step rejects the built-in controller, resolves the selected tool for its assigned node, and uses `FilePath` agent callables to validate the workspace input and executable identity on that agent.
-3. The agent-side input check resolves a regular file below the real workspace root, rejects traversal and symbolic-link escapes, and enforces the engine's 128 MiB JSON input limit.
+3. The agent-side input check resolves each path component and permits links that resolve below the real workspace root. Jenkins `FilePath.isDescendant` performs the agent-side containment check on the resolved path; traversal and links resolving outside are rejected. The final path must be a regular file and is capped at the engine's 128 MiB JSON input limit.
 4. The plugin constructs a fixed list of CLI arguments from the supported input type and validated relative path. It checks `cloudattack version` output, expected version and executable SHA-256 before scanning.
 5. Jenkins `Launcher` starts the scanner in the assigned workspace with a single deadline. The build step captures at most 16 MiB of JSON stdout, discards stderr without logging it, and preserves interruption/cancellation.
 6. The plugin parses and validates report schema, tool edition/version, input source type, analysis completeness, gate mode/decision, compatibility metadata, redaction marker and finding count. It treats exit 0, gate-block exit 1, and execution-error exit 2 as distinct states. Missing, oversized, malformed, incomplete, inconsistent or unexpected output fails closed.
@@ -39,6 +39,8 @@ The plugin-generated JSON is `cloudattack-jenkins-report/v1`. SARIF maps safe fi
 ## Interfaces and dependencies
 
 `EngineCommand` describes fixed v1.1.0 arguments and typed policy settings, `EngineInstallation` carries administrator-selected engine identity, and `EngineExecutor` is the seam used by `LauncherEngineExecutor`. `CloudAttackToolInstallation` and `CloudAttackPolicyInstallation` are Jenkins `ToolInstallation` extensions with node-specific path translation. `AgentFiles` contains the `ControllerToAgentFileCallable` checks.
+
+The build-step input type and policy form fields remain `f:select` controls backed by persisted string values. `CloudAttackBuilder` stores `IAM_JSON` or `TERRAFORM_PLAN_JSON`; the policy stores CLI values such as `report-only`, `new-or-changed`, `all`, `block`, and `report`. Converting these fields to `f:enum` would change data binding from the existing string contract to enum binding and risks changing how existing job and tool XML is loaded or saved. The current selectors validate against the same typed engine enums while preserving their saved values and CLI spellings, so no migration is introduced.
 
 Production code uses Jenkins core APIs, including Jenkins core's `@Symbol` annotation; it has no separately declared Jenkins plugin runtime dependency. Jenkins Test Harness and JUnit are supplied through the Jenkins plugin parent for tests. No CloudAttack module, source, executable, network client, cloud SDK or telemetry dependency is present.
 

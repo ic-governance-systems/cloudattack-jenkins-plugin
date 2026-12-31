@@ -66,17 +66,19 @@
                 <input type="hidden" name="scan" value="${page.selectedIndex}"/>
                 <div class="jenkins-form-item">
                   <label class="jenkins-form-label" for="severity-filter">Severity</label>
-                  <select id="severity-filter" class="jenkins-form-input" name="severity">
+                  <div class="jenkins-select">
+                  <select id="severity-filter" class="jenkins-select__input" name="severity">
                     <option value=""><j:if test="${empty page.severity}"><j:attribute name="selected">selected</j:attribute></j:if>All severities</option>
                     <option value="CRITICAL"><j:if test="${page.severity eq 'CRITICAL'}"><j:attribute name="selected">selected</j:attribute></j:if>Critical</option>
                     <option value="HIGH"><j:if test="${page.severity eq 'HIGH'}"><j:attribute name="selected">selected</j:attribute></j:if>High</option>
                     <option value="MEDIUM"><j:if test="${page.severity eq 'MEDIUM'}"><j:attribute name="selected">selected</j:attribute></j:if>Medium</option>
                     <option value="LOW"><j:if test="${page.severity eq 'LOW'}"><j:attribute name="selected">selected</j:attribute></j:if>Low</option>
                   </select>
+                  </div>
                 </div>
                 <div class="jenkins-form-item">
                   <label class="jenkins-form-label" for="finding-search">Search findings</label>
-                  <input id="finding-search" class="jenkins-form-input" type="search" name="q" maxlength="120" value="${page.query}"/>
+                  <input id="finding-search" class="jenkins-input" type="search" name="q" maxlength="120" value="${page.query}"/>
                 </div>
                 <button class="jenkins-button jenkins-button--primary" type="submit">Filter findings</button>
               </form>

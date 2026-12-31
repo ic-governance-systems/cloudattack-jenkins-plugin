@@ -44,7 +44,9 @@ final class AgentFiles {
         return workspace.toPath().toRealPath();
     }
 
-    private static Path resolveRelativeFile(Path root, String relative, long maximumBytes) throws IOException {
+    private static Path resolveRelativeFile(
+            Path root, String relative, long maximumBytes, boolean allowInternalSymbolicLinks)
+            throws IOException, InterruptedException {
         Path submitted = Paths.get(relative);
         if (submitted.isAbsolute()) {
             throw new IOException("Input path is not workspace-relative.");
@@ -53,14 +55,21 @@ final class AgentFiles {
         if (!candidate.startsWith(root)) {
             throw new IOException("Input escapes the workspace.");
         }
+        FilePath rootFilePath = new FilePath((VirtualChannel) null, root.toString());
         Path cursor = root;
         for (Path part : root.relativize(candidate)) {
             cursor = cursor.resolve(part);
-            if (Files.isSymbolicLink(cursor)) {
-                throw new IOException("Symbolic links are not allowed in scan input paths.");
+            if (!allowInternalSymbolicLinks && Files.isSymbolicLink(cursor)) {
+                throw new IOException("Symbolic links are not allowed in this file path.");
             }
             Path real = cursor.toRealPath();
-            if (!real.startsWith(root)) {
+            String realRelativePath;
+            try {
+                realRelativePath = root.relativize(real).toString();
+            } catch (IllegalArgumentException e) {
+                throw new IOException("Input resolves outside the workspace.", e);
+            }
+            if (!rootFilePath.isDescendant(realRelativePath)) {
                 throw new IOException("Input resolves outside the workspace.");
             }
             cursor = real;
@@ -135,9 +144,9 @@ final class AgentFiles {
         }
 
         @Override
-        public InputFileInfo invoke(File workspace, VirtualChannel channel) throws IOException {
+        public InputFileInfo invoke(File workspace, VirtualChannel channel) throws IOException, InterruptedException {
             Path root = workspaceRoot(workspace);
-            Path input = resolveRelativeFile(root, relativePath, MAX_INPUT_BYTES);
+            Path input = resolveRelativeFile(root, relativePath, MAX_INPUT_BYTES, true);
             return new InputFileInfo(Files.size(input));
         }
     }
@@ -181,7 +190,7 @@ final class AgentFiles {
         }
 
         @Override
-        public PolicyFileInfo invoke(File workspace, VirtualChannel channel) throws IOException {
+        public PolicyFileInfo invoke(File workspace, VirtualChannel channel) throws IOException, InterruptedException {
             Path configuredRoot = Paths.get(directory);
             if (!configuredRoot.isAbsolute()) {
                 throw new IOException("Administrator policy directory must be absolute on the agent.");
@@ -190,7 +199,7 @@ final class AgentFiles {
             if (!Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS)) {
                 throw new IOException("Administrator policy directory is missing or is not a directory.");
             }
-            Path file = resolveRelativeFile(root, filename, MAX_POLICY_FILE_BYTES);
+            Path file = resolveRelativeFile(root, filename, MAX_POLICY_FILE_BYTES, false);
             String actualSha256 = sha256(file);
             if (expectedSha256 == null || !expectedSha256.equalsIgnoreCase(actualSha256)) {
                 throw new IOException("Administrator policy file SHA-256 does not match its configured identity.");
